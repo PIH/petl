@@ -713,16 +713,13 @@ There are 2 github actions configured in this repository that are responsible fo
 ### deploy.yml
 
 This builds, including running all tests, on each push to the master branch.  This can also be run on-demand.
-If successful, this will publish the built snapshot to the Sonatype Maven repository
+If successful, this will publish the built snapshot to the OpenMRS JFrog (`modules-pih-snapshots`)
 
 ### release.yml
 
 This is run on demand only in order to publish a non-snapshot release to Maven.  This does not run any tests prior to publishing.
 This uses the Maven release plugin to build the non-snapshot version of the current version, tag this in github, 
-publish this to the Sonatype Maven repository, and then update the version ih the pom to the next snapshot version.
-
-NOTE: This returns as successful as long as the deployed artifacts are staged and validated successfully on Sonatype.
-It may take somewhat more time for these artifacts to be published and available for downloading.
+publish this to the OpenMRS JFrog (`modules-pih`), and then update the version in the pom to the next snapshot version.
   
 * Update the "petl_version" variable in Puppet to deploy the version of Petl you want to release on each server
 
