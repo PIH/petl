@@ -25,13 +25,9 @@ jobs:
         distribution: 'temurin'
         java-version: 8
         cache: 'maven'
-        server-id: sonatype-central
-        server-username-env-var: SONATYPE_USERNAME
-        server-password-env-var: SONATYPE_PASSWORD
-
-    # Maven 3.9.x until central-publishing-maven-plugin handles Maven 3.10's release bundle
-    - name: Set up Maven
-      uses: PIH/openmrs-contrib-distro-tools/.github/actions/setup-maven@main
+        server-id: openmrs-repo-modules-pih
+        server-username-env-var: MAVEN_DEPLOY_USERNAME
+        server-password-env-var: MAVEN_DEPLOY_PASSWORD
 
     # Set up git config
     - name: Setup Git Config
@@ -57,8 +53,6 @@ jobs:
         mvn -B $goals -Prelease --file pom.xml
       env:
         PUBLISH_TAG: ${{ inputs.publish_existing_tag }}
-        SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
-        SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
-        MAVEN_GPG_PASSPHRASE: ${{ secrets.SONATYPE_GPG_PASSPHRASE }}
-        MAVEN_GPG_KEY: ${{ secrets.SONATYPE_GPG_PRIVATE_KEY }}
+        MAVEN_DEPLOY_USERNAME: ${{ secrets.OPENMRS_MAVEN_USERNAME }}
+        MAVEN_DEPLOY_PASSWORD: ${{ secrets.OPENMRS_MAVEN_PASSWORD }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
