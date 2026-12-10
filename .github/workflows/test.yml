@@ -1,0 +1,29 @@
+name: Test
+
+# Runs the full test suite on pull requests, on the same runners deploy.yml uses, so
+# failures show up before merge rather than in the master deploy.
+
+on:
+  pull_request:
+    branches: [ 'master' ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Setup Local Maven Repository
+      run: |
+        ./create-local-maven-repo.sh
+
+    - name: Set up JDK
+      uses: actions/setup-java@v6
+      with:
+        distribution: 'temurin'
+        java-version: 8
+        cache: 'maven'
+
+    - name: Run tests
+      run: mvn -B test --file pom.xml
