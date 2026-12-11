@@ -22,9 +22,9 @@ jobs:
         distribution: 'temurin'
         java-version: 8
         cache: 'maven'
-        server-id: sonatype-central
-        server-username-env-var: SONATYPE_USERNAME
-        server-password-env-var: SONATYPE_PASSWORD
+        server-id: openmrs-repo-modules-pih
+        server-username-env-var: MAVEN_DEPLOY_USERNAME
+        server-password-env-var: MAVEN_DEPLOY_PASSWORD
 
     - name: Run tests against MySQL 8.4
       run: mvn -B test --file pom.xml -Dpetl.test.mysql.version=8.4
@@ -32,5 +32,5 @@ jobs:
     - name: Deploy snapshot
       run: mvn -B deploy --file pom.xml
       env:
-        SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
-        SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
+        MAVEN_DEPLOY_USERNAME: ${{ secrets.OPENMRS_MAVEN_USERNAME }}
+        MAVEN_DEPLOY_PASSWORD: ${{ secrets.OPENMRS_MAVEN_PASSWORD }}
