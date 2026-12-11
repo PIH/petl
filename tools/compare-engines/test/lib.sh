@@ -6,7 +6,12 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 in_container() { # <image>
     [ -n "${IN_TEST_CONTAINER:-}" ] && { REPO_ROOT=/repo; return; }
-    exec docker run --rm -e IN_TEST_CONTAINER=1 -v "$REPO_ROOT:/repo:ro" "$1" bash "/repo/test/$(basename "$0")"
+    local mounts=(-v "$REPO_ROOT:/repo:ro")
+    # A zl-etl checkout (ZL_ETL_DIR on the host) is mounted read-only, for the tests that compare against it.
+    if [ -n "${ZL_ETL_DIR:-}" ] && [ -d "$ZL_ETL_DIR" ]; then
+        mounts+=(-v "$ZL_ETL_DIR:/zl-etl:ro" -e ZL_ETL_DIR=/zl-etl)
+    fi
+    exec docker run --rm -e IN_TEST_CONTAINER=1 "${mounts[@]}" "$1" bash "/repo/test/$(basename "$0")"
 }
 
 fail() { echo "$*"; return 1; }

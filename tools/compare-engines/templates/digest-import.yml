@@ -1,0 +1,19 @@
+# Replaces zl-etl's import-to-table-partition.yml in the digest image. Takes the same parameters:
+
+# ${tableName}
+# ${siteName}
+# ${partitionNum}
+# ${conditional}
+
+# It runs the same extract, but logs a digest of the rows (count, checksums, times) instead of loading
+# them. There is no load section.
+
+type: "sql-extract-digest"
+description: "Digesting ${tableName} from ${siteName}"
+configuration:
+  label: "${tableName}"
+  extract:
+    datasource: "openmrs-${siteName}.yml"
+    query:  "sql/extractions/${tableName}.sql"
+    context: "sql/utils/context.sql"
+    conditional: "${conditional}"

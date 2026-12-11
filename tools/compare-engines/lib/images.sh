@@ -1,0 +1,99 @@
+# shellcheck shell=bash
+# Builds the PETL image and an ETL's two images (full and digest) on the host, tagged by content:
+# <name>:uhm3175-<12 hex of a sha256 over the build's inputs>. Never latest, never pushed.
+# Source this file; it has no side effects. Needs lib/config.sh sourced first.
+# src/petl and src/<etl> live under COMPARE_ENGINES_HOME (default ./work).
+
+IMAGE_TAG_PREFIX="uhm3175"
+
+# Prints a sha256 of a directory's files: their paths and contents, in a fixed order. Used so a tag
+# changes only when an input does.
+hash_tree() { # <dir>
+    (
+        cd "$1"
+        find . -type f | LC_ALL=C sort | while read -r f; do
+            echo "$f"
+            sha256sum < "$f"
+        done | sha256sum | cut -d' ' -f1
+    )
+}
+
+# Prints the 12-hex tag suffix for a list of hex hashes.
+short_hash() { # <string>...
+    printf '%s\n' "$@" | sha256sum | cut -c1-12
+}
+
+# Builds the PETL jar and runtime image from src/petl, tags it petl:uhm3175-<hex> and sets
+# PETL_BASE_IMAGE. The tag comes from the pom, the runtime files and the sources, so unchanged
+# sources give the same tag.
+build_petl_image() {
+    local dir="${COMPARE_ENGINES_HOME:-./work}/src/petl" hash
+    [ -d "$dir" ] || { echo "No PETL checkout at $dir" >&2; return 1; }
+
+    hash=$(short_hash "$(hash_tree "$dir/src")" \
+        "$(sha256sum < "$dir/pom.xml")" \
+        "$(sha256sum < "$dir/Dockerfile.runtime")" \
+        "$(sha256sum < "$dir/docker-entrypoint.sh")")
+    PETL_BASE_IMAGE="petl:$IMAGE_TAG_PREFIX-$hash"
+
+    (
+        cd "$dir"
+        ./build.sh package -DskipTests -Dmaven.source.skip=true -Dmaven.javadoc.skip=true
+        docker build -f Dockerfile.runtime -t "$PETL_BASE_IMAGE" .
+    )
+}
+
+# Writes one compare-<site>.yml per site of the ETL into a directory: an iterating job with the one
+# site and partition, running the site's load template.
+write_compare_jobs() { # <etl> <directory>
+    local etl=$1 out=$2 site
+    mkdir -p "$out"
+    for site in $(list_sites "$etl"); do
+        load_site "$etl" "$site"
+        cat > "$out/compare-$site.yml" <<YML
+type: "iterating-job"
+description: "Digest the extractions for $site"
+configuration:
+  iterations:
+    - siteName: "$PETL_SITE"
+      partitionNum: "$PARTITION"
+  jobTemplate:
+    path: "$LOAD_TEMPLATE"
+YML
+    done
+}
+
+# Builds one image from a context directory, tagged <name>:uhm3175-<hex of the context and the PETL
+# image> and sets the named variable to the tag. The context is removed afterwards.
+build_from_context() { # <context dir> <name> <variable>
+    local context=$1 name=$2 variable=$3 hash tag
+    hash=$(short_hash "$(hash_tree "$context")" "$PETL_BASE_IMAGE")
+    tag="$name:$IMAGE_TAG_PREFIX-$hash"
+    docker build --build-arg "PETL_BASE_IMAGE=$PETL_BASE_IMAGE" -t "$tag" "$context"
+    rm -rf "$context"
+    printf -v "$variable" '%s' "$tag"
+}
+
+# Builds the ETL's two images on PETL_BASE_IMAGE: FULL_IMAGE with the ETL as it is, and DIGEST_IMAGE with
+# its import template replaced by the digest one and a compare-<site>.yml per site added.
+build_etl_images() { # <etl>
+    local etl=$1 src="${COMPARE_ENGINES_HOME:-./work}/src/$1" context
+    [ -d "$src" ] || { echo "No $etl checkout at $src" >&2; return 1; }
+    [ -n "${PETL_BASE_IMAGE:-}" ] || { echo "PETL_BASE_IMAGE is not set; run build_petl_image first" >&2; return 1; }
+    local import_template
+    import_template=$(conf_header "$etl" import_template)
+
+    context=$(mktemp -d)
+    cp -R "$src/datasources" "$src/jobs" "$src/application-docker.yml" "$context/"
+    cp "$CONFIG_TOOL_DIR/templates/Dockerfile" "$context/Dockerfile"
+    mkdir -p "$context/overrides"
+    build_from_context "$context" "$etl-full" FULL_IMAGE
+
+    context=$(mktemp -d)
+    cp -R "$src/datasources" "$src/jobs" "$src/application-docker.yml" "$context/"
+    cp "$CONFIG_TOOL_DIR/templates/Dockerfile" "$context/Dockerfile"
+    mkdir -p "$context/overrides/jobs"
+    cp "$CONFIG_TOOL_DIR/templates/digest-import.yml" "$context/overrides/jobs/$import_template"
+    write_compare_jobs "$etl" "$context/overrides/jobs"
+    build_from_context "$context" "$etl-digest" DIGEST_IMAGE
+}

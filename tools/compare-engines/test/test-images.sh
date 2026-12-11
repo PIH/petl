@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Tests for lib/images.sh and the templates. Run: tools/compare-engines/test/test-images.sh
+# docker and ./build.sh are stubs here: nothing is built.
+set -uo pipefail
+# shellcheck source=lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+in_container bash:5
+# shellcheck source=../lib/config.sh
+. "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../lib/images.sh
+. "$REPO_ROOT/lib/images.sh"
+
+WORK=$(mktemp -d)
+export COMPARE_ENGINES_HOME="$WORK/home"
+export STUB_LOG="$WORK/stub.log"
+mkdir -p "$WORK/bin"
+export PATH="$WORK/bin:$PATH"
+
+# docker stub: records its arguments, and for `docker build` keeps a copy of the build context (1 is the PETL image, 2 the full ETL image, 3 the digest one)
+cat > "$WORK/bin/docker" <<'STUB'
+#!/bin/sh
+echo "docker $*" >> "$STUB_LOG"
+if [ "$1" = build ]; then
+    for last in "$@"; do :; done
+    n=$(grep -c '^docker build' "$STUB_LOG")
+    mkdir -p "$STUB_LOG.ctx/$n"
+    cp -R "$last/." "$STUB_LOG.ctx/$n/" 2>/dev/null || true
+fi
+STUB
+chmod +x "$WORK/bin/docker"
+
+# Makes fake checkouts of PETL and zl-etl; $1 is the content of a job file in the ETL
+make_checkouts() { # <job file content>
+    local home="$COMPARE_ENGINES_HOME"
+    rm -rf "$home" "$STUB_LOG" "$STUB_LOG.ctx"
+    mkdir -p "$home/src/petl/src" "$home/src/zl-etl/datasources" "$home/src/zl-etl/jobs"
+    echo "source" > "$home/src/petl/src/A.java"
+    echo "pom" > "$home/src/petl/pom.xml"
+    echo "FROM x" > "$home/src/petl/Dockerfile.runtime"
+    echo "entry" > "$home/src/petl/docker-entrypoint.sh"
+    printf '#!/bin/sh\necho "build.sh $*" >> "$STUB_LOG"\n' > "$home/src/petl/build.sh"
+    chmod +x "$home/src/petl/build.sh"
+    echo "ds" > "$home/src/zl-etl/datasources/openmrs-hiv.yml"
+    echo "$1" > "$home/src/zl-etl/jobs/import-to-table-partition.yml"
+    echo "app" > "$home/src/zl-etl/application-docker.yml"
+}
+
+# Builds everything and prints the two ETL image tags
+build_all() {
+    build_petl_image > /dev/null
+    build_etl_images zl-etl > /dev/null
+    echo "$FULL_IMAGE $DIGEST_IMAGE"
+}
+
+test_petl_image_build() {
+    make_checkouts job
+    build_petl_image
+    assert_contains "$(cat "$STUB_LOG")" "build.sh package -DskipTests -Dmaven.source.skip=true -Dmaven.javadoc.skip=true"
+    assert_contains "$(cat "$STUB_LOG")" "docker build -f Dockerfile.runtime -t $PETL_BASE_IMAGE"
+    [[ "$PETL_BASE_IMAGE" =~ ^petl:uhm3175-[0-9a-f]{12}$ ]] || fail "bad tag $PETL_BASE_IMAGE"
+}
+
+test_digest_template_keeps_extract_section() {
+    # the extract section as it is in zl-etl's import-to-table-partition.yml
+    local template="$REPO_ROOT/templates/digest-import.yml" extract
+    extract='    datasource: "openmrs-${siteName}.yml"
+    query:  "sql/extractions/${tableName}.sql"
+    context: "sql/utils/context.sql"
+    conditional: "${conditional}"'
+    assert_contains "$(cat "$template")" "$extract"
+    assert_contains "$(cat "$template")" 'type: "sql-extract-digest"'
+    assert_contains "$(cat "$template")" 'label: "${tableName}"'
+    assert_not_contains "$(cat "$template")" "load:"
+    assert_not_contains "$(cat "$template")" "sqlserver-bulk-import"
+    if [ -n "${ZL_ETL_DIR:-}" ] && [ -d "$ZL_ETL_DIR/jobs" ]; then
+        assert_contains "$(cat "$ZL_ETL_DIR/jobs/import-to-table-partition.yml")" "$extract"
+    fi
+}
+
+test_compare_job_per_site() {
+    make_checkouts job
+    build_all > /dev/null
+    local ctx="$STUB_LOG.ctx/3/overrides/jobs" site
+    for site in $(list_sites zl-etl); do
+        [ -f "$ctx/compare-$site.yml" ] || fail "no compare-$site.yml"
+    done
+    assert_equals "11" "$(ls "$ctx"/compare-*.yml | wc -l | tr -d ' ')"
+    assert_contains "$(cat "$ctx/compare-hiv.yml")" 'type: "iterating-job"'
+    assert_contains "$(cat "$ctx/compare-hiv.yml")" 'siteName: "hiv"'
+    assert_contains "$(cat "$ctx/compare-hiv.yml")" 'partitionNum: "8"'
+    assert_contains "$(cat "$ctx/compare-hiv.yml")" 'path: "load-hiv-data-from-openmrs.yml"'
+    # and the import template is the digest one
+    assert_contains "$(cat "$ctx/import-to-table-partition.yml")" "sql-extract-digest"
+    assert_contains "$(cat "$STUB_LOG.ctx/3/Dockerfile")" "COPY overrides/"
+}
+
+test_same_inputs_same_tag() {
+    make_checkouts job
+    local first second
+    first=$(build_all)
+    second=$(build_all)
+    assert_equals "$first" "$second"
+    [[ "$first" =~ ^zl-etl-full:uhm3175-[0-9a-f]{12}\ zl-etl-digest:uhm3175-[0-9a-f]{12}$ ]] || fail "bad tags: $first"
+}
+
+test_changed_input_changes_tag() {
+    make_checkouts job
+    local before after third
+    before=$(build_all)
+    echo "changed" >> "$COMPARE_ENGINES_HOME/src/zl-etl/jobs/import-to-table-partition.yml"
+    after=$(build_all)
+    [ "${before% *}" != "${after% *}" ] || fail "full tag did not change"
+    [ "${before#* }" != "${after#* }" ] || fail "digest tag did not change"
+    # a PETL change changes the ETL tags too, since they build on it
+    echo "more source" >> "$COMPARE_ENGINES_HOME/src/petl/src/A.java"
+    third=$(build_all)
+    [ "${after% *}" != "${third% *}" ] || fail "petl change did not change the full tag"
+}
+
+test_full_image_has_no_overrides() {
+    make_checkouts job
+    build_all > /dev/null
+    local ctx="$STUB_LOG.ctx/2"
+    [ -d "$ctx/overrides" ] || fail "no overrides dir"
+    assert_equals "0" "$(find "$ctx/overrides" -type f | wc -l | tr -d ' ')"
+    assert_equals "job" "$(cat "$ctx/jobs/import-to-table-partition.yml")"
+    assert_contains "$(cat "$STUB_LOG")" "-t zl-etl-full:uhm3175-"
+}
+
+run_tests
