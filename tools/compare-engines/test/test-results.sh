@@ -82,4 +82,9 @@ test_exit_status() {
     ! compare_results "$WORK/a" "$WORK/b" > /dev/null || fail "only-a should exit 1"
 }
 
+test_empty_first_file() {
+    : > "$WORK/a"; digest j ok 1 c k 1 1 > "$WORK/b"
+    assert_equals "j${T}${T}1${T}${T}c${T}${T}1${T}only-b" "$(compare_results "$WORK/a" "$WORK/b" || true)"
+}
+
 run_tests

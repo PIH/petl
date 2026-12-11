@@ -6,7 +6,7 @@
 DIGEST_MARKER="PETL-EXTRACT-DIGEST"
 
 # Reads a log on stdin and prints one tab-separated line per digest result, sorted by label, with the
-# log prefix and the marker removed. Sorting makes the later join/compare independent of job order.
+# log prefix and the marker removed. Sorting makes the later comparison independent of job order.
 # Fields: label status rows checksum columns_checksum ms_to_first_row ms_total error
 extract_results() {
     awk -v marker="$DIGEST_MARKER" '
@@ -34,11 +34,12 @@ compare_results() {
         esac
     done
 
-    local report
+    local report tab
+    tab=$(printf '\t')
     report=$(awk -F '\t' -v OFS='\t' -v factor="$factor" -v min_ms="$min_ms" '
-        # First file (A) is stored by label; second file (B) is stored too, then every label is reported.
-        FNR == NR { seen[$1] = 1; in_a[$1] = 1; st_a[$1] = $2; rows_a[$1] = $3; sum_a[$1] = $4; col_a[$1] = $5; ms_a[$1] = $7; next }
-        { seen[$1] = 1; in_b[$1] = 1; st_b[$1] = $2; rows_b[$1] = $3; sum_b[$1] = $4; col_b[$1] = $5; ms_b[$1] = $7 }
+        # Each input line starts with its side (a or b), so an empty file A cannot be mistaken for B.
+        $1 == "a" { l = $2; seen[l] = 1; in_a[l] = 1; st_a[l] = $3; rows_a[l] = $4; sum_a[l] = $5; col_a[l] = $6; ms_a[l] = $8 }
+        $1 == "b" { l = $2; seen[l] = 1; in_b[l] = 1; st_b[l] = $3; rows_b[l] = $4; sum_b[l] = $5; col_b[l] = $6; ms_b[l] = $8 }
         END {
             for (l in seen) {
                 status = "same"
@@ -54,7 +55,7 @@ compare_results() {
                 print l, rows_a[l], rows_b[l], sum_a[l], sum_b[l], ms_a[l], ms_b[l], status
             }
         }
-    ' "$file_a" "$file_b" | LC_ALL=C sort -t "$(printf '\t')" -k1,1)
+    ' <(sed "s/^/a$tab/" "$file_a"; sed "s/^/b$tab/" "$file_b") | LC_ALL=C sort -t "$tab" -k1,1)
 
     if [ -n "$report" ]; then
         printf '%s\n' "$report"
