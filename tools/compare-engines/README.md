@@ -58,14 +58,15 @@ The steps are `digest-a`, `digest-b` and `compared`. The results go to
 compare-engines full zl-etl zl-central --a=localhost:3306:mysql-a --b=localhost:3307
 ```
 
-Takes the same options as `compare`. For each side, one after the other, it:
+Takes the same options as `compare`, and `--sqlserver-memory-mb=N` (default 4096). For each side, one after the other, it:
 
 1. starts a SQL Server container named `compare-engines-sqlserver-a` (or `-b`), on
    `127.0.0.1:14331` (or `14332`), with a password made for this run, and creates the database;
 2. runs the site's full jobs (from `etl/zl-etl.conf`) with PETL, from that MySQL server into that
    SQL Server;
 3. saves only PETL's job status lines (`JobExecutionTask - Started`, `Succeeded`, `Failed`) as
-   `full-a-jobs.log`;
+   `full-a-jobs.log`. Error text can quote data, so each line is cut at its first quote mark, and a
+   `Failed` line also at the first `(` after "after Xs:"; a `?` marks the cut;
 4. checksums every column of every table in the warehouse (`templates/warehouse-checksums.sql`) into
    `full-a-warehouse.tsv`;
 5. removes the SQL Server container.
@@ -74,7 +75,9 @@ The steps are `full-a`, `full-b` and `full-compared`. The comparison is in `full
 the counts per status in `full-summary.txt`. A line there is a `table.column`, and the same
 statuses apply as below.
 
-`full` needs enough memory for one SQL Server at a time. It is slow: a whole site's load, twice.
+`full` needs memory for one SQL Server at a time. Each is capped at 4096 MB by default (`--sqlserver-memory-mb`, at least 2048); petl-test has 15 GB. It is slow: a whole site's load, twice.
+
+Text, ntext, image and xml columns are cast before they are checksummed, so they are compared too. geography, geometry and hierarchyid columns are left out.
 
 ## What the statuses mean
 
@@ -88,7 +91,9 @@ Each line of `compare.tsv` has a status:
 | `faster` | The reverse of `slower`. |
 | `only-a`, `only-b` | The job ran on one side only. |
 | `error:a`, `error:b`, `error:both` | The job failed on that side. |
-| `,columns-differ` after a status | Only the checksum over the column list differs. |
+| `,columns-differ` after a status | Only the checksum over the column list differs. For `full`, it means the column's data type changed. |
+
+For `full`, there are no timings, so `slower` and `faster` never appear.
 
 `same`, `slower` and `faster` pass. `error` on B only is a compatibility problem to fix in the ETL's
 SQL or in PETL. A `differs` is checked for nondeterminism first: some queries pick one row out of
@@ -99,7 +104,7 @@ The design explains this under "Reading the results".
 ## Stopping and resuming
 
 Each finished step is recorded in the `state` file, and a rerun skips it. A step that did not finish
-is redone from its start; what it printed is kept as `.partial-<time>`.
+is redone from its start. If PETL ended without its success line (it failed, ran out of memory or the server stopped), what it printed is kept as `.partial-<time>` (the digest TSV, or the jobs log for `full`). If you stop the run yourself with Ctrl-C, nothing of the unfinished step is kept.
 
 - `--stop-at=HH:MM` is a time later today, in 24 hours. Before each step the tool checks the time,
   and if it has passed, prints the steps left and exits with status 3. Run the same command

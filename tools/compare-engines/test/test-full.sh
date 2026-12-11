@@ -37,7 +37,7 @@ case "$1" in
                 if grep -q CHECKSUM_AGG "$STUB_LOG.stdin"; then
                     # side of this call: the number of sqlserver containers started so far
                     case "$*" in *sqlserver-a*) v=1 ;; *) v=2 ;; esac
-                    printf 'person.person_id\tok\t10\t%s\tint\t\t\t\n' "$v"
+                    printf '\nperson.person_id\tok\t10\t%s\tint\t\t\t\n\n' "$v"
                 fi ;;
         esac
         exit 0 ;;
@@ -61,6 +61,8 @@ case "$*" in
         echo "2026-12-11 INFO  JobExecutionTask - Started job a.yml"
         echo "    at some.stack.Trace(Foo.java:1)"
         echo "2026-12-11 INFO  JobExecutionTask - Succeeded in 3s"
+        echo "2026-12-11 WARN  JobExecutionTask - Failed after 1s: Duplicate entry 'Jean' for key"
+        echo "2026-12-11 WARN  JobExecutionTask - Failed after 1s: The duplicate key value is (Jean, 12)."
         [ -z "${STUB_FULL_FAIL:-}" ] || { echo "2026-12-11 ERROR JobExecutionTask - Failed after 1s: boom"; exit 1; }
         echo "PETL execution completed successfully"
         ;;
@@ -126,7 +128,11 @@ test_jobs_log_keeps_only_status_lines() {
     assert_contains "$log" "JobExecutionTask - Succeeded in 3s"
     assert_not_contains "$log" "12345"
     assert_not_contains "$log" "stack"
-    assert_equals 2 "$(wc -l < "$RESULTS/full-b-jobs.log")"
+    assert_not_contains "$log" "Jean"
+    assert_not_contains "$log" ", 12"
+    assert_contains "$log" "Failed after 1s: Duplicate entry ?"
+    assert_contains "$log" "duplicate key value is ?"
+    assert_equals 4 "$(wc -l < "$RESULTS/full-b-jobs.log")"
     assert_equals 1 "$(wc -l < "$RESULTS/full-a-warehouse.tsv")"
 }
 
@@ -188,10 +194,34 @@ test_warehouse_sql_lists_every_column() {
     assert_contains "$text" "COUNT(*)"
     assert_contains "$text" "CHECKSUM_AGG(BINARY_CHECKSUM("
     assert_contains "$text" "'ok'"
-    # types BINARY_CHECKSUM cannot take are the only ones left out
-    assert_contains "$text" "'xml'"
-    assert_contains "$text" "'text'"
-    assert_contains "$text" "'image'"
+    # types BINARY_CHECKSUM cannot take are cast, not skipped
+    assert_contains "$text" "AS varchar(max)"
+    assert_contains "$text" "AS nvarchar(max)"
+    assert_contains "$text" "AS varbinary(max)"
+    assert_contains "$text" "WHEN 'text'"
+    assert_contains "$text" "WHEN 'xml'"
+    assert_contains "$text" "WHEN 'image'"
+    assert_not_contains "$text" "NOT IN ('text'"
 }
 
+
+test_sqlserver_memory_is_capped() {
+    fresh_home
+    run > /dev/null
+    assert_contains "$(grep 'mssql/server' "$STUB_LOG" | sed -n 1p)" "-e MSSQL_MEMORY_LIMIT_MB=4096"
+    fresh_home
+    run --sqlserver-memory-mb=6000 > /dev/null
+    assert_contains "$(grep 'mssql/server' "$STUB_LOG" | sed -n 2p)" "-e MSSQL_MEMORY_LIMIT_MB=6000"
+    local status=0
+    run --sqlserver-memory-mb=lots > /dev/null 2>&1 || status=$?
+    assert_equals 2 "$status"
+}
+
+test_blank_lines_from_sqlcmd_are_dropped() {
+    fresh_home
+    run > /dev/null
+    assert_equals 1 "$(wc -l < "$RESULTS/full-a-warehouse.tsv")"
+    assert_equals 0 "$(grep -c '^$' "$RESULTS/full-a-warehouse.tsv" || true)"
+    assert_equals 1 "$(wc -l < "$RESULTS/full-compare.tsv")"
+}
 run_tests

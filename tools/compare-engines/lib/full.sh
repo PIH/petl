@@ -6,6 +6,9 @@
 
 SQLSERVER_IMAGE="mcr.microsoft.com/mssql/server:2019-latest"
 WAREHOUSE_DB="openmrs_reporting"
+# Memory cap for each throwaway SQL Server, in MB: without one it takes most of the host. Set by
+# --sqlserver-memory-mb.
+SQLSERVER_MEMORY_MB=4096
 
 # Runs sqlcmd inside the SQL Server container. Which sqlcmd the image has differs between versions: the
 # old one (mssql-tools) and the new one (mssql-tools18, which needs -C to accept the container's own
@@ -49,7 +52,7 @@ start_sqlserver() { # <side: a|b> <host port> <sa password>
     local name="compare-engines-sqlserver-$1" tries=0
     docker rm -f "$name" > /dev/null 2>&1 || true
     FULL_SQLSERVER=$name
-    MSSQL_SA_PASSWORD=$3 docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD \
+    MSSQL_SA_PASSWORD=$3 docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -e "MSSQL_MEMORY_LIMIT_MB=$SQLSERVER_MEMORY_MB" \
         -p "127.0.0.1:$2:1433" "$SQLSERVER_IMAGE" > /dev/null || return 1
     until sqlcmd_in "$name" "$3" -Q "SELECT 1" < /dev/null > /dev/null 2>&1; do
         tries=$((tries + 1))
@@ -101,8 +104,22 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
     docker run --rm --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
         "$image" $FULL_JOBS 2>&1 \
         | awk -v flag="$finished" '
+            # Driver errors quote data ("Duplicate entry '"'"'Jean'"'"'", "duplicate key value is (Jean, 12)"), so a
+            # kept line is cut at its first quote, and a Failed line also at the first "(" after
+            # "after Xs: "; a "?" marks the cut. Tabs and carriage returns are dropped.
+            function sanitise(s,    i, j, rest) {
+                gsub(/[\r\t]/, "", s)
+                i = index(s, "'"'"'")
+                if (i > 0) s = substr(s, 1, i - 1) "?"
+                if (match(s, /after [^:]*: /)) {
+                    rest = substr(s, RSTART + RLENGTH)
+                    j = index(rest, "(")
+                    if (j > 0) s = substr(s, 1, RSTART + RLENGTH - 1 + j - 1) "?"
+                }
+                return s
+            }
             /PETL execution completed successfully/ { print "yes" > flag }
-            /JobExecutionTask - (Started|Succeeded|Failed)/ { print }' > "$log.tmp" || rc=$?
+            /JobExecutionTask - (Started|Succeeded|Failed)/ { print sanitise($0) }' > "$log.tmp" || rc=$?
     rm -f "$DS_CONFIG"
     DS_CONFIG=
     if [ ! -f "$finished" ]; then
@@ -121,7 +138,7 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
 
     DS_TSV_TMP="$tsv.tmp"
     sqlcmd_in "compare-engines-sqlserver-$side" "$sa_password" -d "$WAREHOUSE_DB" -b -h -1 -W -s "$tab" \
-        < "$CONFIG_TOOL_DIR/templates/warehouse-checksums.sql" | LC_ALL=C sort -t "$tab" -k1,1 > "$tsv.tmp" || {
+        < "$CONFIG_TOOL_DIR/templates/warehouse-checksums.sql" | awk 'NF' | LC_ALL=C sort -t "$tab" -k1,1 > "$tsv.tmp" || {
         rm -f "$tsv.tmp"
         DS_TSV_TMP=
         remove_sqlserver
@@ -139,9 +156,19 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
 # compare. One SQL Server exists at a time, so memory is needed for one.
 full_command() {
     local etl=${1:-} site=${2:-}
-    [ -n "$etl" ] && [ -n "$site" ] || { echo "usage: compare-engines full <etl> <site> --a=host:port[:container] --b=host:port[:container] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh]" >&2; return 2; }
+    [ -n "$etl" ] && [ -n "$site" ] || { echo "usage: compare-engines full <etl> <site> --a=host:port[:container] --b=host:port[:container] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh] [--sqlserver-memory-mb=4096]" >&2; return 2; }
     shift 2
-    parse_run_args full "$@" || return 2
+    # --sqlserver-memory-mb is only for full, so it is taken out before the options compare shares
+    local args=() arg
+    for arg in "$@"; do
+        case "$arg" in
+            --sqlserver-memory-mb=*)
+                SQLSERVER_MEMORY_MB=${arg#--sqlserver-memory-mb=}
+                [[ "$SQLSERVER_MEMORY_MB" =~ ^[0-9]+$ ]] && [ "$SQLSERVER_MEMORY_MB" -ge 2048 ] || { echo "full: --sqlserver-memory-mb must be a number of at least 2048 (SQL Server's minimum)" >&2; return 2; } ;;
+            *) args+=("$arg") ;;
+        esac
+    done
+    parse_run_args full "${args[@]}" || return 2
     local user=$RUN_USER full_image
     full_image=$(image_tag FULL_IMAGE) || return 1
     FULL_SQLSERVER=
