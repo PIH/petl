@@ -22,3 +22,4 @@ dist/
 nbdist/
 .nb-gradle/
 .worktrees/
+tools/compare-engines/work/
