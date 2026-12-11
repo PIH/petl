@@ -33,7 +33,7 @@ test_load_site_sets_variables() {
     COMPARE_ENGINES_HOME=/w load_site zl-etl hiv
     assert_equals "hiv 8 load-hiv-data-from-openmrs.yml" "$PETL_SITE $PARTITION $LOAD_TEMPLATE"
     assert_equals "import-to-table-partition.yml" "$IMPORT_TEMPLATE"
-    assert_equals "create-partitions.yml refresh-hiv.yml refresh-derived-tables.yml" "$FULL_JOBS"
+    assert_equals "create-partitions.yml refresh-hiv.yml" "$FULL_JOBS"
     assert_equals "/w/results/zl-etl/hiv" "$RESULTS_DIR"
 }
 

@@ -8,8 +8,9 @@ There are two ways to compare:
 
 - `compare` runs only the extract queries, as a "digest": for each job it records a row count, a
   checksum and the time taken. It never loads anything. This is the quick one.
-- `full` runs the whole ETL load into a throwaway SQL Server, once per MySQL server, and then
-  checksums every warehouse column. This is the thorough one.
+- `full` loads one site's tables into a throwaway SQL Server, once per MySQL server, and then
+  checksums every warehouse column those jobs wrote. Derived tables are built from every site's imports, so
+  they are not part of it. This is the thorough one.
 
 ## The data rule
 
@@ -62,11 +63,13 @@ Takes the same options as `compare`, and `--sqlserver-memory-mb=N` (default 4096
 
 1. starts a SQL Server container named `compare-engines-sqlserver-a` (or `-b`), on
    `127.0.0.1:14331` (or `14332`), with a password made for this run, and creates the database;
-2. runs the site's full jobs (from `etl/zl-etl.conf`) with PETL, from that MySQL server into that
+2. runs the site's full jobs (from `etl/zl-etl.conf`: create the partitions, refresh that one site; not the
+   derived tables, which need every site) with PETL, from that MySQL server into that
    SQL Server;
 3. saves only PETL's job status lines (`JobExecutionTask - Started`, `Succeeded`, `Failed`) as
-   `full-a-jobs.log`. Error text can quote data, so each line is cut at its first quote mark, and a
-   `Failed` line also at the first `(` after "after Xs:"; a `?` marks the cut;
+   `full-a-jobs.log`. Error text can quote data, so each line is cut at its first quote mark. A
+   `Failed` line is split at each " - caused by ", and each cause is cut at its first quote mark or `(`, so the
+   root cause stays; a `?` marks a cut;
 4. checksums every column of every table in the warehouse (`templates/warehouse-checksums.sql`) into
    `full-a-warehouse.tsv`;
 5. removes the SQL Server container.

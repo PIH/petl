@@ -63,6 +63,8 @@ case "$*" in
         echo "2026-12-11 INFO  JobExecutionTask - Succeeded in 3s"
         echo "2026-12-11 WARN  JobExecutionTask - Failed after 1s: Duplicate entry 'Jean' for key"
         echo "2026-12-11 WARN  JobExecutionTask - Failed after 1s: The duplicate key value is (Jean, 12)."
+        echo "2026-12-11 WARN  JobExecutionTask - Failed after 0.0s: PetlException: Error in statement 14 of 96 in sql/derivations/update_index_numbers.sql: select encounter_id, ROW_NUMBER() over (PARTITION by patient_id ... - caused by SQLServerException: Invalid object name 'prep_visit'. [SQL error code: 208, SQLState: S0002]"
+        echo "2026-12-11 WARN  JobExecutionTask - Failed after 2s: PetlException: load failed - caused by SQLException: Duplicate entry 'Jean' for key 'PRIMARY'"
         [ -z "${STUB_FULL_FAIL:-}" ] || { echo "2026-12-11 ERROR JobExecutionTask - Failed after 1s: boom"; exit 1; }
         echo "PETL execution completed successfully"
         ;;
@@ -106,7 +108,7 @@ test_full_runs_one_side_at_a_time() {
     assert_contains "$(grep 'mssql/server' "$STUB_LOG" | sed -n 2p)" "127.0.0.1:14332:1433"
     assert_contains "$(grep 'mssql/server' "$STUB_LOG" | sed -n 1p)" "mcr.microsoft.com/mssql/server:2019-latest"
     # jobs from the conf, with {site} replaced, and the warehouse datasource under datasources.warehouse
-    assert_contains "$(grep 'zl-etl-full' "$STUB_LOG" | sed -n 1p)" "zl-etl-full:uhm3175-bbbbbbbbbbbb create-partitions.yml refresh-zl-central.yml refresh-derived-tables.yml"
+    assert_contains "$(grep 'zl-etl-full' "$STUB_LOG" | sed -n 1p)" "zl-etl-full:uhm3175-bbbbbbbbbbbb create-partitions.yml refresh-zl-central.yml"
     local cfg
     cfg=$(cat "$STUB_LOG.cfg-1")
     assert_contains "$cfg" "  warehouse:"
@@ -132,7 +134,9 @@ test_jobs_log_keeps_only_status_lines() {
     assert_not_contains "$log" ", 12"
     assert_contains "$log" "Failed after 1s: Duplicate entry ?"
     assert_contains "$log" "duplicate key value is ?"
-    assert_equals 4 "$(wc -l < "$RESULTS/full-b-jobs.log")"
+    assert_equals 6 "$(wc -l < "$RESULTS/full-b-jobs.log")"
+    assert_contains "$log" "Failed after 0.0s: PetlException: Error in statement 14 of 96 in sql/derivations/update_index_numbers.sql: select encounter_id, ROW_NUMBER? - caused by SQLServerException: Invalid object name ?"
+    assert_contains "$log" "Failed after 2s: PetlException: load failed - caused by SQLException: Duplicate entry ?"
     assert_equals 1 "$(wc -l < "$RESULTS/full-a-warehouse.tsv")"
 }
 
