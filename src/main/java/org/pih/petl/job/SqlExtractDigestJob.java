@@ -12,8 +12,8 @@ import org.springframework.stereotype.Component;
  * PETL-EXTRACT-DIGEST, label, status (ok, skipped or error), rows, checksum, columns_checksum, ms_to_first_row,
  * ms_total, error
  *
- * A failing extract is logged as an error line and does not fail the job, so a comparison run carries on.
- * A configuration error (no label, no query) still throws.
+ * A failing extract, connection check or conditional is logged as an error line and does not fail the job, so a
+ * comparison run carries on.  A configuration error (no label, no datasource, no query) still throws.
  */
 @Component("sql-extract-digest")
 public class SqlExtractDigestJob extends SqlExtractJob {
@@ -23,22 +23,46 @@ public class SqlExtractDigestJob extends SqlExtractJob {
     @Override
     protected void run(ExtractContext ctx, String query) throws Exception {
         String label = getLabel(ctx);
-        try {
-            extract(ctx, query, null, (rs, queryStartNanos) -> {
-                ResultSetDigest digest = ResultSetDigest.of(rs, queryStartNanos);
-                logLine(label, "ok", Long.toString(digest.getRows()), digest.getChecksum(),
-                        digest.getColumnsChecksum(), Long.toString(digest.getMillisToFirstRow()),
-                        Long.toString(digest.getMillisTotal()), "");
-            });
-        }
-        catch (Exception e) {
-            logLine(label, "error", "", "", "", "", "", sanitise(e));
-        }
+        extract(ctx, query, null, (rs, queryStartNanos) -> {
+            ResultSetDigest digest = ResultSetDigest.of(rs, queryStartNanos);
+            logLine(label, "ok", Long.toString(digest.getRows()), digest.getChecksum(),
+                    digest.getColumnsChecksum(), Long.toString(digest.getMillisToFirstRow()),
+                    Long.toString(digest.getMillisTotal()), "");
+        });
     }
 
     @Override
     protected void onSkipped(ExtractContext ctx) {
         logLine(getLabel(ctx), "skipped", "", "", "", "", "", "");
+    }
+
+    /**
+     * Any failure once the configuration has been read (the extract, but also the connection check and the
+     * conditional) is logged as an error line, so a comparison run carries on.  A configuration error, where the
+     * label, the datasource or the query is missing, is rethrown: there is no label to log it under, or it is a
+     * mistake in the job's file that no comparison should hide.
+     */
+    @Override
+    protected void onFailure(ExtractContext ctx, Exception e) throws Exception {
+        if (!isConfigured(ctx)) {
+            throw e;
+        }
+        logLine(getLabel(ctx), "error", "", "", "", "", "", sanitise(e));
+    }
+
+    /**
+     * @return true if the label, the datasource and the query are all configured
+     */
+    private boolean isConfigured(ExtractContext ctx) {
+        try {
+            String label = ctx.getConfigReader().getString("label");
+            return label != null && !label.trim().isEmpty()
+                    && ctx.getSourceDatasource() != null
+                    && ctx.getConfigReader().getRequiredFileContents("extract", "query") != null;
+        }
+        catch (Exception configurationError) {
+            return false;
+        }
     }
 
     private String getLabel(ExtractContext ctx) {
@@ -55,7 +79,7 @@ public class SqlExtractDigestJob extends SqlExtractJob {
 
     /**
      * Messages from the database can quote data values, which are never logged.  So this keeps only the first line
-     * of the message, up to its first single quote, with a ? to show that it was cut.
+     * of the message, up to its first single or double quote, with a ? to show that it was cut.
      */
     static String sanitise(Exception e) {
         String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -63,10 +87,19 @@ public class SqlExtractDigestJob extends SqlExtractJob {
         if (newline >= 0) {
             message = message.substring(0, newline);
         }
-        int quote = message.indexOf('\'');
+        int quote = firstQuote(message);
         if (quote >= 0) {
             message = message.substring(0, quote);
         }
         return message.replace("\r", "").replace("\t", " ") + "?";
+    }
+
+    private static int firstQuote(String message) {
+        int single = message.indexOf('\'');
+        int dbl = message.indexOf('"');
+        if (single < 0 || (dbl >= 0 && dbl < single)) {
+            return dbl;
+        }
+        return single;
     }
 }

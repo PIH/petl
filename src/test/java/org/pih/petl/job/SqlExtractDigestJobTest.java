@@ -119,4 +119,30 @@ public class SqlExtractDigestJobTest extends BasePetlTest {
         Assert.assertEquals("ok", digestFields()[2]);
         verifyTableDoesNotExist("encounter_types");
     }
+
+    @Test
+    public void testFailingConditionalIsLoggedAsErrorAndDoesNotThrow() throws Exception {
+        executeJob("jobConditionalError.yml");
+        String[] fields = digestFields();
+        Assert.assertEquals("bad-conditional", fields[1]);
+        Assert.assertEquals("error", fields[2]);
+        Assert.assertFalse(fields[8], fields[8].contains("Jean"));
+        Assert.assertTrue(fields[8].endsWith("?"));
+    }
+
+    @Test
+    public void testConfigurationErrorsStillThrow() throws Exception {
+        Assert.assertNotNull(executeJobAndReturnException("jobNoQuery.yml"));
+        Assert.assertNotNull(executeJobAndReturnException("jobNoLabel.yml"));
+    }
+
+    @Test
+    public void testSanitiseCutsAtFirstSingleOrDoubleQuote() {
+        String doubleQuoted = SqlExtractDigestJob.sanitise(new RuntimeException("For input string: \"Jean\" in row"));
+        Assert.assertEquals("For input string: ?", doubleQuoted);
+        String singleQuoted = SqlExtractDigestJob.sanitise(new RuntimeException("Duplicate entry 'Jean' for key \"x\""));
+        Assert.assertEquals("Duplicate entry ?", singleQuoted);
+        String doubleFirst = SqlExtractDigestJob.sanitise(new RuntimeException("Bad \"Jean's\" value"));
+        Assert.assertEquals("Bad ?", doubleFirst);
+    }
 }
