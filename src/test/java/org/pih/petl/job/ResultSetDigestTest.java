@@ -54,6 +54,13 @@ public class ResultSetDigestTest {
     }
 
     @Test
+    public void testBinaryColumnsChecksumIsStable() throws SQLException {
+        String sql = "select cast(X'cafe01' as varbinary(8)) b";
+        assertEquals(digest(sql).getChecksum(), digest(sql).getChecksum());
+        assertNotEquals(digest(sql).getChecksum(), digest("select cast(X'cafe02' as varbinary(8)) b").getChecksum());
+    }
+
+    @Test
     public void testEmptyResult() throws SQLException {
         ResultSetDigest a = digest("select 1 x where 1 = 0");
         ResultSetDigest b = digest("select 2 x where 1 = 0");

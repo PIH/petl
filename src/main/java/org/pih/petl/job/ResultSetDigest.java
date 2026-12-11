@@ -59,11 +59,24 @@ public final class ResultSetDigest {
                     row.append('\t');
                 }
                 Object value = rs.getObject(i);
-                row.append(value == null ? "\\N" : escape(String.valueOf(value)));
+                row.append(value == null ? "\\N" : escape(asText(value)));
             }
             checksum += hash(row.toString());  // wrapping sum, so order does not matter
         }
         return new ResultSetDigest(rows, checksum, columnsChecksum, millisToFirstRow, millisSince(startNanos));
+    }
+
+    /** Binary values print as lowercase hex; their default toString ([B@hash) differs on every run. */
+    private static String asText(Object value) {
+        if (value instanceof byte[]) {
+            byte[] bytes = (byte[]) value;
+            StringBuilder hex = new StringBuilder(bytes.length * 2);
+            for (byte b : bytes) {
+                hex.append(Character.forDigit((b >> 4) & 0xf, 16)).append(Character.forDigit(b & 0xf, 16));
+            }
+            return hex.toString();
+        }
+        return String.valueOf(value);
     }
 
     /** Escapes backslash, tab and newline so that a value cannot be confused with a separator or with NULL (\N). */
