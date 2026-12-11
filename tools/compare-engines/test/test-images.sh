@@ -20,6 +20,7 @@ export PATH="$WORK/bin:$PATH"
 cat > "$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >> "$STUB_LOG"
+if [ "$1 $2" = "image inspect" ] && [ -n "${NO_MAVEN_IMAGE:-}" ]; then exit 1; fi
 if [ "$1" = build ]; then
     for last in "$@"; do :; done
     n=$(grep -c '^docker build' "$STUB_LOG")
@@ -40,6 +41,8 @@ make_checkouts() { # <job file content>
     echo "entry" > "$home/src/petl/docker-entrypoint.sh"
     printf '#!/bin/sh\necho "build.sh $*" >> "$STUB_LOG"\n' > "$home/src/petl/build.sh"
     chmod +x "$home/src/petl/build.sh"
+    printf '#!/bin/sh\necho "build-docker-image.sh" >> "$STUB_LOG"\n' > "$home/src/petl/build-docker-image.sh"
+    chmod +x "$home/src/petl/build-docker-image.sh"
     echo "ds" > "$home/src/zl-etl/datasources/openmrs-hiv.yml"
     echo "$1" > "$home/src/zl-etl/jobs/import-to-table-partition.yml"
     echo "app" > "$home/src/zl-etl/application-docker.yml"
@@ -138,6 +141,15 @@ test_full_image_has_no_overrides() {
     assert_equals "0" "$(find "$ctx/overrides" -type f | wc -l | tr -d ' ')"
     assert_equals "job" "$(cat "$ctx/jobs/import-to-table-partition.yml")"
     assert_contains "$(cat "$STUB_LOG")" "-t zl-etl-full:uhm3175-"
+}
+
+test_maven_build_image_built_only_when_missing() {
+    make_checkouts job
+    build_petl_image > /dev/null
+    assert_not_contains "$(cat "$STUB_LOG")" "build-docker-image.sh"
+    make_checkouts job
+    NO_MAVEN_IMAGE=1 build_petl_image > /dev/null
+    assert_contains "$(cat "$STUB_LOG")" "build-docker-image.sh"
 }
 
 run_tests

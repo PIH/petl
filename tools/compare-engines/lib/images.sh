@@ -23,6 +23,16 @@ short_hash() { # <string>...
     printf '%s\n' "$@" | sha256sum | cut -c1-12
 }
 
+# PETL builds its jar with ./build.sh, in the partnersinhealth/petl-maven-build image. That image is not on
+# Docker Hub: PETL's build-docker-image.sh builds it locally (it needs unzip on the host), so it is built here
+# when the host does not have it yet.
+ensure_maven_build_image() { # <PETL checkout>
+    docker image inspect partnersinhealth/petl-maven-build > /dev/null 2>&1 && return 0
+    command -v unzip > /dev/null || { echo "Building partnersinhealth/petl-maven-build needs unzip on the host" >&2; return 1; }
+    echo "Building partnersinhealth/petl-maven-build (once per host)"
+    (cd "$1" && ./build-docker-image.sh)
+}
+
 # Builds the PETL jar and runtime image from src/petl, tags it petl:uhm3175-<hex> and sets
 # PETL_BASE_IMAGE. The tag comes from the pom, the runtime files and the sources, so unchanged
 # sources give the same tag.
@@ -35,6 +45,7 @@ build_petl_image() {
         "$(sha256sum < "$dir/Dockerfile.runtime")" \
         "$(sha256sum < "$dir/docker-entrypoint.sh")")
     PETL_BASE_IMAGE="petl:$IMAGE_TAG_PREFIX-$hash"
+    ensure_maven_build_image "$dir" || return 1
 
     (
         cd "$dir"

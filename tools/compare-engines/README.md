@@ -32,6 +32,8 @@ compare-engines setup zl-etl [--petl-ref=UHM-3175] [--etl-ref=main]
 
 Checks out PETL and the ETL under `work/src/`, builds the images and writes their tags to
 `work/images-<etl>.env` (one file per ETL, so setting up a second ETL keeps the first one's tags). Run it again to pick up new commits.
+PETL is built in the `partnersinhealth/petl-maven-build` image, which is not on Docker Hub: the first `setup` on a
+host builds it with PETL's `build-docker-image.sh`, which needs `unzip` on the host.
 
 ## Compare
 
