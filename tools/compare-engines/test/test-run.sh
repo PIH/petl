@@ -23,9 +23,15 @@ RESULTS="$COMPARE_ENGINES_HOME/results/zl-etl/zl-central/mysql-a-vs-localhost-33
 cat > "$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >> "$STUB_LOG"
-[ "$1" = run ] || exit 0
+case "$1" in
+    inspect) echo "${STUB_INSPECT:-true}"; exit 0 ;;
+    run) ;;
+    *) exit 0 ;;
+esac
 case "$*" in
     *mysql:8.4*)
+        echo "$MYSQL_PWD" > "$STUB_LOG.pwd"
+        [ -z "${STUB_FAIL_QUERY:-}" ] || exit 1
         case "$*" in *" -P 3306 "*) port=3306 ;; *) port=3307 ;; esac
         case "$*" in
             *@@version*) [ "$port" = 3306 ] && echo "8.0.36" || echo "8.4.3" ;;
@@ -36,15 +42,21 @@ case "$*" in
         esac
         ;;
     *)
-        # a digest run: copy the mounted application.yml, then print log lines for this server
+        # a digest run: copy the mounted application.yml (and note its mode), then print log lines for this server
         n=$(grep -c ' zl-etl-digest' "$STUB_LOG")
         for arg in "$@"; do
-            case "$arg" in *:/home/petl/bin/config/application.yml:ro) cp "${arg%%:*}" "$STUB_LOG.cfg-$n" ;; esac
+            case "$arg" in *:/home/petl/bin/config/application.yml:ro)
+                cp "${arg%%:*}" "$STUB_LOG.cfg-$n"
+                stat -c %a "${arg%%:*}" > "$STUB_LOG.mode-$n" ;;
+            esac
         done
+        [ -z "${STUB_KILL:-}" ] || kill -TERM "$PPID"
         port=$(sed -n 's/^ *port: "\(.*\)"/\1/p' "$STUB_LOG.cfg-$n")
         echo "INFO some other log line"
         printf 'INFO PETL-EXTRACT-DIGEST t1\tok\t10\tabc\tcols\t5\t100\t\n'
         printf 'INFO PETL-EXTRACT-DIGEST t2\tok\t%s\tabc\tcols\t5\t100\t\n' "$([ "$port" = 3306 ] && echo 7 || echo 8)"
+        if [ -n "${STUB_NO_FINISH:-}" ]; then exit 1; fi
+        echo "PETL execution completed successfully"
         ;;
 esac
 STUB
@@ -57,12 +69,12 @@ chmod +x "$WORK/bin/docker" "$WORK/bin/git"
 
 # A fresh home with the image tags setup would have written
 fresh_home() {
-    rm -rf "$COMPARE_ENGINES_HOME" "$STUB_LOG" "$STUB_LOG".cfg-*
+    rm -rf "$COMPARE_ENGINES_HOME" "$STUB_LOG" "$STUB_LOG".*
     mkdir -p "$COMPARE_ENGINES_HOME/src/petl" "$COMPARE_ENGINES_HOME/src/zl-etl"
     printf 'PETL_BASE_IMAGE=petl:uhm3175-aaaaaaaaaaaa\nFULL_IMAGE=zl-etl-full:uhm3175-bbbbbbbbbbbb\nDIGEST_IMAGE=zl-etl-digest:uhm3175-cccccccccccc\n' \
         > "$COMPARE_ENGINES_HOME/images.env"
     echo 's3cret"pw' > "$WORK/pw"
-    now_hhmm() { echo "11:00"; }
+    today_ymd() { echo 2026-12-11; }
 }
 
 run() { # <extra options>...
@@ -95,7 +107,7 @@ test_resume_skips_done_steps() {
 
 test_stop_at_exits_3() {
     fresh_home
-    now_hhmm() { echo "17:00"; }
+    now_epoch() { date -d "2026-12-11 17:00" +%s; }
     local out status=0
     out=$(run --stop-at=17:00 2>&1) || status=$?
     assert_equals 3 "$status"
@@ -119,17 +131,6 @@ test_config_file_has_dashed_site_key() {
     assert_contains "$(cat "$STUB_LOG.cfg-2")" 'port: "3307"'
 }
 
-test_password_not_on_command_line() {
-    fresh_home
-    run > /dev/null
-    assert_not_contains "$(cat "$STUB_LOG")" "s3cret"
-    assert_contains "$(cat "$STUB_LOG.cfg-1")" 's3cret\"pw'
-    assert_not_contains "$(cat "$STUB_LOG")" "-p"
-    # the config is gone after the run
-    local mounted
-    mounted=$(grep -o "[^ ]*:/home/petl/bin/config/application.yml:ro" "$STUB_LOG" | head -n 1)
-    [ -n "$mounted" ] && [ ! -e "${mounted%%:*}" ] || fail "config file not removed"
-}
 
 test_rerun_moves_old_tsv_aside() {
     fresh_home
@@ -157,6 +158,145 @@ test_summary_lists_commits_versions_and_differing_variables() {
     assert_contains "$s" "nproc:"
     assert_contains "$s" "memory:"
     assert_contains "$s" "digest-a:"
+}
+
+
+# Makes now_epoch return the given times ("YYYY-MM-DD HH:MM"), one per call, then the last one forever
+fake_clock() { # <time>...
+    printf '%s\n' "$@" > "$WORK/clock"
+    now_epoch() {
+        local t
+        t=$(head -n 1 "$WORK/clock")
+        [ "$(wc -l < "$WORK/clock")" -le 1 ] || sed -i 1d "$WORK/clock"
+        date -d "$t" +%s
+    }
+}
+
+# Fails unless the config file mounted into digest run N has been removed
+assert_config_removed() { # <n>
+    local mounted
+    mounted=$(grep ':/home/petl/bin/config/application.yml:ro' "$STUB_LOG" | sed -n "${1}p" | grep -o '[^ ]*:/home/petl/bin/config/application.yml:ro')
+    [ -n "$mounted" ] || fail "no digest run $1"
+    [ ! -e "${mounted%%:*}" ] || fail "config file not removed"
+}
+
+test_stop_at_stops_a_step_that_crosses_midnight() {
+    fresh_home
+    fake_clock "2026-12-11 23:00" "2026-12-12 00:10"
+    local out status=0
+    out=$(run --stop-at=23:30 2>&1) || status=$?
+    assert_equals 3 "$status"
+    assert_contains "$out" "Steps left: digest-b compared"
+    assert_equals 1 "$(grep -c 'zl-etl-digest' "$STUB_LOG")"
+}
+
+test_stop_at_rejects_bad_format() {
+    fresh_home
+    local out status=0 bad
+    for bad in 9:00 25:00 17:60 "17:00pm" ""; do
+        status=0
+        out=$(run "--stop-at=$bad" 2>&1) || status=$?
+        assert_equals 2 "$status"
+        assert_contains "$out" "HH:MM"
+    done
+}
+
+test_container_gets_docker_socket() {
+    fresh_home
+    run > /dev/null
+    assert_contains "$(grep 'zl-etl-digest' "$STUB_LOG" | sed -n 1p)" "-v /var/run/docker.sock:/var/run/docker.sock"
+    assert_not_contains "$(grep 'zl-etl-digest' "$STUB_LOG" | sed -n 2p)" "docker.sock"
+}
+
+test_interrupt_ends_the_run_cleanly() {
+    fresh_home
+    local status=0
+    ( STUB_KILL=1 run > /dev/null 2>&1 ) || status=$?
+    assert_equals 143 "$status"
+    assert_config_removed 1
+    [ ! -f "$RESULTS/state" ] || assert_not_contains "$(cat "$RESULTS/state")" "digest-a"
+    assert_equals 1 "$(grep -c 'zl-etl-digest' "$STUB_LOG")"
+    [ ! -e "$RESULTS/digest-a.tsv.tmp" ] || fail "half-written TSV left"
+    [ ! -e "$RESULTS/digest-a.tsv" ] || fail "truncated TSV promoted"
+}
+
+test_unfinished_digest_is_not_done() {
+    fresh_home
+    local status=0 out
+    out=$(STUB_NO_FINISH=1 run 2>&1) || status=$?
+    assert_equals 1 "$status"
+    assert_contains "$out" "did not finish"
+    ls "$RESULTS"/digest-a.tsv.partial-* > /dev/null
+    [ ! -e "$RESULTS/digest-a.tsv" ] || fail "unfinished TSV promoted"
+    [ ! -f "$RESULTS/state" ] || assert_not_contains "$(cat "$RESULTS/state")" "digest-a"
+    assert_equals 1 "$(grep -c 'zl-etl-digest' "$STUB_LOG")"
+    assert_config_removed 1
+}
+
+test_failed_summary_can_be_redone() {
+    fresh_home
+    local status=0
+    STUB_FAIL_QUERY=1 run > /dev/null 2>&1 || status=$?
+    [ "$status" -ne 0 ] || fail "should have failed"
+    assert_not_contains "$(cat "$RESULTS/state")" "compared"
+    [ ! -e "$RESULTS/summary.txt" ] || fail "partial summary"
+    run > /dev/null
+    assert_contains "$(cat "$RESULTS/state")" "compared"
+    assert_equals 2 "$(grep -c 'zl-etl-digest' "$STUB_LOG")"
+    [ -s "$RESULTS/summary.txt" ] || fail "no summary"
+}
+
+test_summary_starts_and_stops_a_stopped_container() {
+    fresh_home
+    STUB_INSPECT=false run > /dev/null
+    assert_contains "$(cat "$STUB_LOG")" "docker start mysql-a"
+    assert_contains "$(cat "$STUB_LOG")" "docker stop mysql-a"
+    fresh_home
+    run > /dev/null
+    assert_not_contains "$(cat "$STUB_LOG")" "docker start"
+    assert_not_contains "$(cat "$STUB_LOG")" "docker stop"
+}
+
+test_resume_on_another_day_needs_fresh() {
+    fresh_home
+    mkdir -p "$RESULTS"
+    echo "digest-a 5" > "$RESULTS/state"
+    echo 2026-12-10 > "$RESULTS/run-date"
+    local out status=0
+    out=$(run 2>&1) || status=$?
+    assert_equals 2 "$status"
+    assert_contains "$out" "--fresh"
+    [ ! -f "$STUB_LOG" ] || fail "docker should not have run"
+}
+
+test_fresh_moves_results_aside_and_starts_over() {
+    fresh_home
+    mkdir -p "$RESULTS"
+    echo "digest-a 5" > "$RESULTS/state"
+    echo 2026-12-10 > "$RESULTS/run-date"
+    run --fresh > /dev/null
+    [ -f "$RESULTS.old-"*/state ] || fail "old results not kept"
+    assert_equals 2 "$(grep -c 'zl-etl-digest' "$STUB_LOG")"
+    assert_equals 2026-12-11 "$(cat "$RESULTS/run-date")"
+}
+
+test_config_is_mode_0600() {
+    fresh_home
+    run > /dev/null
+    assert_equals 600 "$(cat "$STUB_LOG.mode-1")"
+    assert_equals 600 "$(cat "$STUB_LOG.mode-2")"
+}
+
+test_password_reaches_only_environment_and_config() {
+    fresh_home
+    run > /dev/null
+    # never in any recorded docker argument, digest or mysql
+    assert_not_contains "$(cat "$STUB_LOG")" "s3cret"
+    assert_not_contains "$(cat "$STUB_LOG")" '"pw'
+    # mysql gets it through the environment, by name
+    assert_equals 's3cret"pw' "$(cat "$STUB_LOG.pwd")"
+    assert_contains "$(grep 'mysql:8.4' "$STUB_LOG" | head -n 1)" "-e MYSQL_PWD mysql:8.4"
+    assert_config_removed 1
 }
 
 run_tests

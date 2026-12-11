@@ -2,7 +2,7 @@
 # compare-engines: runs an ETL's extracts on two MySQL servers and compares the digests. See the README.
 #   compare-engines setup <etl> [--petl-ref=UHM-3175] [--etl-ref=main]
 #   compare-engines compare <etl> <site> --a=host:port[:container] --b=host:port[:container]
-#       [--user=U] [--password-file=F] [--stop-at=HH:MM]
+#       [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh]
 #   compare-engines full ...   (not implemented yet)
 set -euo pipefail
 
