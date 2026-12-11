@@ -31,7 +31,7 @@ compare-engines setup zl-etl [--petl-ref=UHM-3175] [--etl-ref=main]
 ```
 
 Checks out PETL and the ETL under `work/src/`, builds the images and writes their tags to
-`work/images.env`. Run it again to pick up new commits.
+`work/images-<etl>.env` (one file per ETL, so setting up a second ETL keeps the first one's tags). Run it again to pick up new commits.
 
 ## Compare
 
@@ -43,12 +43,20 @@ compare-engines compare zl-etl zl-central \
 
 `--a` and `--b` are the two servers, as `host:port` or `host:port:container`. Use the third part
 when PETL should start and stop the server's Docker container itself (as it does on petl-test).
-The ETL's site names are listed in `etl/zl-etl.conf`.
+The ETL's site names are listed in `etl/zl-etl.conf`. They are PETL's names, which are not always the names
+the databases were restored under. For zl-etl, the harness site `zl-central` is the database restored as
+site `mirebalais` (container `haiti_mirebalais_mysql`), and `hiv` is the one restored as `haitihiv`
+(`haiti_haitihiv_mysql`); the other sites have the same name in both places (`lacolline` is
+`haiti_lacolline_mysql`). `--a` and `--b` name the containers and ports, so give the restored name there.
 
 The steps are `digest-a`, `digest-b` and `compared`. The results go to
-`work/results/<etl>/<site>/<a>-vs-<b>/`:
+`$COMPARE_ENGINES_HOME/results/<etl>/<site>/<a>-vs-<b>/` (`COMPARE_ENGINES_HOME` defaults to `work/`
+beside the tool):
 
 - `digest-a.tsv`, `digest-b.tsv`: one line per job.
+- `digest-a-jobs.log`, `digest-b-jobs.log`: PETL's job status lines for the side, cleaned like the
+  `full` jobs log below. If a step does not finish, the last ten of them are printed, and the log is kept as
+  `.partial-<time>` beside the partial TSV.
 - `compare.tsv`: one line per job, side by side.
 - `summary.txt`: counts per status, commits, image tags, server versions, server variables that
   differ, the host's size and the seconds each step took.
@@ -67,8 +75,8 @@ Takes the same options as `compare`, and `--sqlserver-memory-mb=N` (default 4096
    derived tables, which need every site) with PETL, from that MySQL server into that
    SQL Server;
 3. saves only PETL's job status lines (`JobExecutionTask - Started`, `Succeeded`, `Failed`) as
-   `full-a-jobs.log`. Error text can quote data, so each line is cut at its first quote mark. A
-   `Failed` line is split at each " - caused by ", and each cause is cut at its first quote mark or `(`, so the
+   `full-a-jobs.log`. Error text can quote data, so each line is cut at its first single or double quote mark. A
+   `Failed` line is split at each " - caused by ", and each cause is cut at its first quote mark (single or double) or `(`, so the
    root cause stays; a `?` marks a cut;
 4. checksums every column of every table in the warehouse (`templates/warehouse-checksums.sql`) into
    `full-a-warehouse.tsv`;
@@ -107,11 +115,14 @@ The design explains this under "Reading the results".
 ## Stopping and resuming
 
 Each finished step is recorded in the `state` file, and a rerun skips it. A step that did not finish
-is redone from its start. If PETL ended without its success line (it failed, ran out of memory or the server stopped), what it printed is kept as `.partial-<time>` (the digest TSV, or the jobs log for `full`). If you stop the run yourself with Ctrl-C, nothing of the unfinished step is kept.
+is redone from its start. If PETL ended without its success line (it failed, ran out of memory or the server stopped), what it printed is kept as `.partial-<time>` (the digest TSV and jobs log, or the jobs log for `full`). If you stop the run yourself with Ctrl-C, nothing of the unfinished step is kept.
 
 - `--stop-at=HH:MM` is a time later today, in 24 hours. Before each step the tool checks the time,
-  and if it has passed, prints the steps left and exits with status 3. Run the same command
-  again to carry on. A step that has started is not cut short by `--stop-at`.
+  and if it has passed, prints the steps left and exits with status 3. A step that is already running at
+  that time is stopped too: PETL runs under `timeout` for the seconds left, which sends it TERM (the
+  container runs with `--init`, so the JVM receives it). The cut step counts as unfinished: its files are
+  kept as `.partial-<time>`, it is not recorded in `state`, and the command exits with status 3 saying it
+  stopped at the deadline. Run the same command again to carry on; the cut step is redone from its start.
 - To stop a run now, press Ctrl-C. The tool cleans up (removes the config file and the SQL Server
   container) and exits. A plain `kill -TERM` also works, but waits for the current step's
   foreground command to end first.
@@ -136,6 +147,13 @@ for you.
   root-equivalent anyway.
 - The generated `config/application.yml` holds the passwords. It is written with mode 0600, and
   removed when the step ends or the run stops.
+
+## Removing it
+
+Nothing is installed outside Docker and `work/`. To remove it, delete the images `setup` built
+(`docker images --format '{{.Repository}}:{{.Tag}}' | grep ':uhm3175-'`, then `docker rmi` each) and remove `work/`
+(or `$COMPARE_ENGINES_HOME`), which holds the checkouts, the image tags and the results. Copy anything from
+`results/` you want to keep first. A run that was stopped leaves no containers of its own.
 
 ## Tests
 

@@ -53,6 +53,8 @@ case "$*" in
         [ -z "${STUB_KILL:-}" ] || kill -TERM "$PPID"
         port=$(sed -n 's/^ *port: "\(.*\)"/\1/p' "$STUB_LOG.cfg-$n")
         echo "INFO some other log line"
+        echo "INFO  JobExecutionTask - Started job t1.yml"
+        echo 'WARN  JobExecutionTask - Failed after 1s: For input string: "Jean"'
         printf 'INFO PETL-EXTRACT-DIGEST t1\tok\t10\tabc\tcols\t5\t100\t\n'
         printf 'INFO PETL-EXTRACT-DIGEST t2\tok\t%s\tabc\tcols\t5\t100\t\n' "$([ "$port" = 3306 ] && echo 7 || echo 8)"
         if [ -n "${STUB_NO_FINISH:-}" ]; then exit 1; fi
@@ -65,14 +67,22 @@ cat > "$WORK/bin/git" <<'STUB'
 [ "$3" = rev-parse ] && echo "commit-of-$(basename "$2")"
 exit 0
 STUB
-chmod +x "$WORK/bin/docker" "$WORK/bin/git"
+# timeout records its arguments apart from the docker log; STUB_TIMEOUT_CUT makes it act as if the deadline cut the run off
+cat > "$WORK/bin/timeout" <<'STUB'
+#!/bin/sh
+echo "timeout $*" >> "$STUB_LOG.timeout"
+[ -z "${STUB_TIMEOUT_CUT:-}" ] || exit 124
+shift
+exec "$@"
+STUB
+chmod +x "$WORK/bin/docker" "$WORK/bin/git" "$WORK/bin/timeout"
 
 # A fresh home with the image tags setup would have written
 fresh_home() {
     rm -rf "$COMPARE_ENGINES_HOME" "$STUB_LOG" "$STUB_LOG".*
     mkdir -p "$COMPARE_ENGINES_HOME/src/petl" "$COMPARE_ENGINES_HOME/src/zl-etl"
     printf 'PETL_BASE_IMAGE=petl:uhm3175-aaaaaaaaaaaa\nFULL_IMAGE=zl-etl-full:uhm3175-bbbbbbbbbbbb\nDIGEST_IMAGE=zl-etl-digest:uhm3175-cccccccccccc\n' \
-        > "$COMPARE_ENGINES_HOME/images.env"
+        > "$COMPARE_ENGINES_HOME/images-zl-etl.env"
     echo 's3cret"pw' > "$WORK/pw"
     today_ymd() { echo 2026-12-11; }
 }
@@ -297,6 +307,93 @@ test_password_reaches_only_environment_and_config() {
     assert_equals 's3cret"pw' "$(cat "$STUB_LOG.pwd")"
     assert_contains "$(grep 'mysql:8.4' "$STUB_LOG" | head -n 1)" "-e MYSQL_PWD mysql:8.4"
     assert_config_removed 1
+}
+
+
+test_digest_jobs_log_is_kept_and_cleaned() {
+    fresh_home
+    run > /dev/null
+    local log
+    log=$(cat "$RESULTS/digest-a-jobs.log")
+    assert_contains "$log" "JobExecutionTask - Started job t1.yml"
+    assert_contains "$log" "Failed after 1s: For input string: ?"
+    assert_not_contains "$log" "Jean"
+    assert_not_contains "$log" "some other log line"
+    [ -s "$RESULTS/digest-b-jobs.log" ] || fail "no digest-b jobs log"
+}
+
+test_unfinished_digest_keeps_jobs_log_and_shows_its_tail() {
+    fresh_home
+    local out status=0
+    out=$(STUB_NO_FINISH=1 run 2>&1) || status=$?
+    assert_equals 1 "$status"
+    ls "$RESULTS"/digest-a-jobs.log.partial-* > /dev/null
+    [ ! -e "$RESULTS/digest-a-jobs.log" ] || fail "unfinished jobs log promoted"
+    assert_contains "$out" "Last job lines:"
+    assert_contains "$out" "JobExecutionTask - Started job t1.yml"
+    assert_not_contains "$out" "Jean"
+}
+
+test_rerun_moves_old_jobs_log_aside() {
+    fresh_home
+    mkdir -p "$RESULTS"
+    echo "old" > "$RESULTS/digest-a-jobs.log"
+    run > /dev/null
+    assert_equals "old" "$(cat "$RESULTS"/digest-a-jobs.log.partial-*)"
+}
+
+test_no_stop_at_means_no_timeout() {
+    fresh_home
+    run > /dev/null
+    [ ! -f "$STUB_LOG.timeout" ] || fail "timeout used without --stop-at"
+    assert_contains "$(grep 'zl-etl-digest' "$STUB_LOG" | sed -n 1p)" "docker run --rm --init"
+}
+
+test_stop_at_wraps_petl_in_timeout_for_the_seconds_left() {
+    fresh_home
+    fake_clock "2026-12-11 16:00"
+    run --stop-at=17:00 > /dev/null
+    assert_equals "timeout 3600 docker run" "$(sed -n 1p "$STUB_LOG.timeout" | cut -d' ' -f1-4)"
+    assert_equals 2 "$(wc -l < "$STUB_LOG.timeout")"
+    assert_contains "$(cat "$RESULTS/state")" "compared"
+}
+
+test_step_cut_by_the_deadline_is_partial_and_exits_3() {
+    fresh_home
+    # the clock: checked before the step (16:00), when the timeout is worked out (16:00), after the step (17:00)
+    fake_clock "2026-12-11 16:00" "2026-12-11 16:00" "2026-12-11 17:00"
+    local out status=0
+    out=$(STUB_TIMEOUT_CUT=1 run --stop-at=17:00 2>&1) || status=$?
+    assert_equals 3 "$status"
+    assert_contains "$out" "Stopped at the deadline"
+    assert_contains "$out" "digest-a"
+    ls "$RESULTS"/digest-a.tsv.partial-* > /dev/null
+    [ ! -e "$RESULTS/digest-a.tsv" ] || fail "cut TSV promoted"
+    [ ! -f "$RESULTS/state" ] || assert_not_contains "$(cat "$RESULTS/state")" "digest-a"
+    # the docker stub never ran, so the mounted config path is read from what timeout was given
+    local mounted
+    mounted=$(grep -o '[^ ]*:/home/petl/bin/config/application.yml:ro' "$STUB_LOG.timeout" | head -n 1)
+    [ -n "$mounted" ] && [ ! -e "${mounted%%:*}" ] || fail "config file not removed"
+}
+
+test_failure_before_the_deadline_is_not_a_deadline_stop() {
+    fresh_home
+    fake_clock "2026-12-11 16:00"
+    local out status=0
+    out=$(STUB_NO_FINISH=1 run --stop-at=17:00 2>&1) || status=$?
+    assert_equals 1 "$status"
+    assert_not_contains "$out" "Stopped at the deadline"
+}
+
+test_setup_images_are_per_etl() {
+    fresh_home
+    printf 'PETL_BASE_IMAGE=petl:x\nFULL_IMAGE=other-full:x\nDIGEST_IMAGE=other-digest:x\n' > "$COMPARE_ENGINES_HOME/images-other-etl.env"
+    assert_equals "zl-etl-digest:uhm3175-cccccccccccc" "$(image_tag zl-etl DIGEST_IMAGE)"
+    assert_equals "other-digest:x" "$(image_tag other-etl DIGEST_IMAGE)"
+    local out status=0
+    out=$(image_tag third-etl DIGEST_IMAGE 2>&1) || status=$?
+    assert_equals 1 "$status"
+    assert_contains "$out" "compare-engines setup third-etl"
 }
 
 run_tests

@@ -99,50 +99,25 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
     if [ -n "$container" ]; then
         socket=(-v /var/run/docker.sock:/var/run/docker.sock)
     fi
+    set_petl_timeout
     # FULL_JOBS is a list of job files, so it is deliberately not quoted
     # shellcheck disable=SC2086
-    docker run --rm --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
+    "${PETL_TIMEOUT[@]}" docker run --rm --init --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
         "$image" $FULL_JOBS 2>&1 \
-        | awk -v flag="$finished" '
-            # Driver errors quote data ("Duplicate entry '"'"'Jean'"'"'", "duplicate key value is (Jean, 12)"), so a
-            # kept line is cut at its first quote; a "?" marks the cut. Tabs and carriage returns are dropped.
-            # A Failed line carries a chain of causes after "after Xs: ", joined by " - caused by ". Cutting
-            # the whole line at the first quote or "(" would lose the root cause, so each cause is cleaned
-            # on its own (cut at its first quote or "("), and the causes are joined again.
-            function cut_cause(p,    i, j) {
-                i = index(p, "'"'"'")
-                j = index(p, "(")
-                if (i == 0 || (j > 0 && j < i)) i = j
-                if (i > 0) p = substr(p, 1, i - 1) "?"
-                return p
-            }
-            function sanitise(s,    i, rest, out, sep) {
-                gsub(/[\r\t]/, "", s)
-                if (s ~ /JobExecutionTask - Failed/ && match(s, /after [^:]*: /)) {
-                    sep = " - caused by "
-                    out = substr(s, 1, RSTART + RLENGTH - 1)
-                    rest = substr(s, RSTART + RLENGTH)
-                    i = index(rest, sep)
-                    while (i > 0) {
-                        out = out cut_cause(substr(rest, 1, i - 1)) sep
-                        rest = substr(rest, i + length(sep))
-                        i = index(rest, sep)
-                    }
-                    return out cut_cause(rest)
-                }
-                i = index(s, "'"'"'")
-                if (i > 0) s = substr(s, 1, i - 1) "?"
-                return s
-            }
-            /PETL execution completed successfully/ { print "yes" > flag }
-            /JobExecutionTask - (Started|Succeeded|Failed)/ { print sanitise($0) }' > "$log.tmp" || rc=$?
+        | scan_petl_output "$finished" "$log.tmp" > /dev/null || rc=$?
     rm -f "$DS_CONFIG"
     DS_CONFIG=
     if [ ! -f "$finished" ]; then
         mv "$log.tmp" "$log.partial-$now"
         DS_TSV_TMP=
         remove_sqlserver
+        if past_deadline; then
+            report_deadline_stop "$step" "$log.partial-$now"
+            show_jobs_log_tail "$log.partial-$now"
+            return 3
+        fi
         echo "$step did not finish (PETL exit status $rc); the job status lines are kept in $log.partial-$now. Run the command again to redo this step." >&2
+        show_jobs_log_tail "$log.partial-$now"
         return 1
     fi
     rm -f "$finished"
@@ -186,7 +161,7 @@ full_command() {
     done
     parse_run_args full "${args[@]}" || return 2
     local user=$RUN_USER full_image
-    full_image=$(image_tag FULL_IMAGE) || return 1
+    full_image=$(image_tag "$etl" FULL_IMAGE) || return 1
     FULL_SQLSERVER=
     prepare_run "$etl" "$site" full || return
     local password=$RUN_PASSWORD
@@ -200,8 +175,8 @@ full_command() {
         started=$SECONDS
         echo "Step $step ..."
         case "$step" in
-            full-a) run_full_step full-a "$full_image" "$host_a" "$port_a" "$user" "$password" "$container_a" 14331 || return 1 ;;
-            full-b) run_full_step full-b "$full_image" "$host_b" "$port_b" "$user" "$password" "$container_b" 14332 || return 1 ;;
+            full-a) run_full_step full-a "$full_image" "$host_a" "$port_a" "$user" "$password" "$container_a" 14331 || return $? ;;
+            full-b) run_full_step full-b "$full_image" "$host_b" "$port_b" "$user" "$password" "$container_b" 14332 || return $? ;;
             full-compared)
                 rc=0
                 compare_results "$RESULTS_DIR/full-a-warehouse.tsv" "$RESULTS_DIR/full-b-warehouse.tsv" > "$RESULTS_DIR/full-compare.tsv" || rc=$?

@@ -31,7 +31,7 @@ checkout_ref() { # <url> <dir> <ref>
 }
 
 # setup <etl> [--petl-ref=UHM-3175] [--etl-ref=main]: checks out src/petl and src/<etl>, builds the
-# images and records their tags in images.env, where compare finds them.
+# images and records their tags in images-<etl>.env, where compare and full find them.
 setup_command() {
     local etl=${1:-} petl_ref=UHM-3175 etl_ref=main arg home="${COMPARE_ENGINES_HOME:-./work}"
     [ -n "$etl" ] || { echo "usage: compare-engines setup <etl> [--petl-ref=REF] [--etl-ref=REF]" >&2; return 2; }
@@ -49,16 +49,17 @@ setup_command() {
     build_etl_images "$etl"
     mkdir -p "$home"
     printf 'PETL_BASE_IMAGE=%s\nFULL_IMAGE=%s\nDIGEST_IMAGE=%s\n' \
-        "$PETL_BASE_IMAGE" "$FULL_IMAGE" "$DIGEST_IMAGE" > "$home/images.env"
+        "$PETL_BASE_IMAGE" "$FULL_IMAGE" "$DIGEST_IMAGE" > "$home/images-$etl.env"
     echo "Images: $PETL_BASE_IMAGE $FULL_IMAGE $DIGEST_IMAGE"
 }
 
-# Prints one value from images.env, failing with a hint if setup has not run.
-image_tag() { # <key>
-    local file="${COMPARE_ENGINES_HOME:-./work}/images.env" value
-    [ -f "$file" ] || { echo "No $file: run 'compare-engines setup <etl>' first" >&2; return 1; }
-    value=$(sed -n "s/^$1=//p" "$file")
-    [ -n "$value" ] || { echo "No $1 in $file: run 'compare-engines setup <etl>' again" >&2; return 1; }
+# Prints one value from an ETL's images-<etl>.env, failing with a hint if setup has not run for it. One file
+# per ETL, so setting up a second ETL does not overwrite the first one's tags.
+image_tag() { # <etl> <key>
+    local file="${COMPARE_ENGINES_HOME:-./work}/images-$1.env" value
+    [ -f "$file" ] || { echo "No $file: run 'compare-engines setup $1' first" >&2; return 1; }
+    value=$(sed -n "s/^$2=//p" "$file")
+    [ -n "$value" ] || { echo "No $2 in $file: run 'compare-engines setup $1' again" >&2; return 1; }
     echo "$value"
 }
 
@@ -114,19 +115,44 @@ cleanup_run() {
     fi
 }
 
-# Runs one side's digest job and writes its result lines to $RESULTS_DIR/<step>.tsv. An existing TSV
-# (left by an interrupted run) is moved aside first. PETL's log goes only through extract_results.
-# The step counts as done only if the entrypoint printed its success line: PETL exits nonzero, or the
-# line is missing, when Java ran out of memory, the server stopped or the run was killed. A container
-# is given the Docker socket because PETL starts and stops it itself (as it does on petl-test).
+# Sets PETL_TIMEOUT to the command words that cut a PETL run off at the --stop-at deadline (timeout
+# <seconds left>), or to nothing when there is no deadline. At least one second, so an already reached
+# deadline cannot give timeout a zero, which means "no limit".
+set_petl_timeout() {
+    local left
+    PETL_TIMEOUT=()
+    [ -n "${RUN_DEADLINE:-}" ] || return 0
+    left=$((RUN_DEADLINE - $(now_epoch)))
+    [ "$left" -ge 1 ] || left=1
+    PETL_TIMEOUT=(timeout "$left")
+}
+
+# True when --stop-at was given and has been reached. Used after a step that did not finish, to tell a run
+# cut off by the deadline from one that failed.
+past_deadline() {
+    [ -n "${RUN_DEADLINE:-}" ] && [ "$(now_epoch)" -ge "$RUN_DEADLINE" ]
+}
+
+# Says that a step was stopped at the deadline, which run_digest_step and run_full_step return as 3.
+report_deadline_stop() { # <step> <kept file>
+    echo "Stopped at the deadline: --stop-at=$RUN_STOP_AT was reached while $1 was running, so it was stopped; what it printed is kept in $2. Run the command again to redo this step." >&2
+}
+
+# Runs one side's digest job and writes its result lines to $RESULTS_DIR/<step>.tsv, and PETL's cleaned
+# job status lines to <step>-jobs.log. Earlier files of the step (left by an interrupted run) are moved
+# aside. PETL's log goes only through scan_petl_output and extract_results. The step counts as done only
+# if the entrypoint printed its success line: PETL exits nonzero, or the line is missing, when Java ran
+# out of memory, the server stopped or the run was killed. Then both files are kept as .partial-<time>
+# and the last job lines are shown. With --stop-at the run is also cut off at the deadline (timeout sends
+# TERM, which docker passes to the container; --init makes PETL's JVM receive it) and the step returns 3.
+# A container is given the Docker socket because PETL starts and stops it itself (as it does on petl-test).
 run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <user> <password> <container>
     local step=$1 image=$2 host=$3 port=$4 user=$5 password=$6 container=$7
-    local tsv="$RESULTS_DIR/$step.tsv" finished="$RESULTS_DIR/$step.finished" rc=0 now
+    local tsv="$RESULTS_DIR/$step.tsv" log="$RESULTS_DIR/$step-jobs.log" finished="$RESULTS_DIR/$step.finished" rc=0 now
     local socket=()
     now=$(date +%Y%m%d-%H%M%S)
-    if [ -f "$tsv" ]; then
-        mv "$tsv" "$tsv.partial-$now"
-    fi
+    [ ! -f "$tsv" ] || mv "$tsv" "$tsv.partial-$now"
+    [ ! -f "$log" ] || mv "$log" "$log.partial-$now"
     rm -f "$finished"
     DS_CONFIG=$(mktemp)
     DS_TSV_TMP="$tsv.tmp"
@@ -134,20 +160,29 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
     if [ -n "$container" ]; then
         socket=(-v /var/run/docker.sock:/var/run/docker.sock)
     fi
-    docker run --rm --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
+    set_petl_timeout
+    "${PETL_TIMEOUT[@]}" docker run --rm --init --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
         "$image" "compare-$PETL_SITE.yml" 2>&1 \
-        | awk -v flag="$finished" '/PETL execution completed successfully/ { print "yes" > flag } { print }' \
+        | scan_petl_output "$finished" "$log.tmp" \
         | extract_results > "$tsv.tmp" || rc=$?
     rm -f "$DS_CONFIG"
     DS_CONFIG=
     if [ ! -f "$finished" ]; then
         mv "$tsv.tmp" "$tsv.partial-$now"
+        mv "$log.tmp" "$log.partial-$now"
         DS_TSV_TMP=
-        echo "$step did not finish (PETL exit status $rc); what it printed is kept in $tsv.partial-$now. Run the command again to redo this step." >&2
+        if past_deadline; then
+            report_deadline_stop "$step" "$tsv.partial-$now"
+            show_jobs_log_tail "$log.partial-$now"
+            return 3
+        fi
+        echo "$step did not finish (PETL exit status $rc); what it printed is kept in $tsv.partial-$now and $log.partial-$now. Run the command again to redo this step." >&2
+        show_jobs_log_tail "$log.partial-$now"
         return 1
     fi
     rm -f "$finished"
     mv "$tsv.tmp" "$tsv"
+    mv "$log.tmp" "$log"
     DS_TSV_TMP=
     if [ "$rc" -ne 0 ]; then
         echo "$step: PETL exit status $rc, but it finished (see error rows in $tsv)" >&2
@@ -203,9 +238,9 @@ summary_body() { # <host a> <port a> <host b> <port b> <user> <password> <compar
     awk -F '\t' '{ n[$8]++ } END { for (s in n) print "  " s ": " n[s] }' "$RESULTS_DIR/compare.tsv" | LC_ALL=C sort
     echo "petl commit: $(git -C "$src/petl" rev-parse HEAD)"
     echo "$etl commit: $(git -C "$src/$etl" rev-parse HEAD)"
-    echo "petl image: $(image_tag PETL_BASE_IMAGE)"
-    echo "full image: $(image_tag FULL_IMAGE)"
-    echo "digest image: $(image_tag DIGEST_IMAGE)"
+    echo "petl image: $(image_tag "$etl" PETL_BASE_IMAGE)"
+    echo "full image: $(image_tag "$etl" FULL_IMAGE)"
+    echo "digest image: $(image_tag "$etl" DIGEST_IMAGE)"
     echo "version a: $version_a"
     echo "version b: $version_b"
     echo "Variables that differ (name, a, b):"
@@ -342,7 +377,7 @@ compare_command() {
     local user=$RUN_USER
     local digest_image
     # Checked before prepare_run, which would create the results directory
-    digest_image=$(image_tag DIGEST_IMAGE) || return 1
+    digest_image=$(image_tag "$etl" DIGEST_IMAGE) || return 1
     prepare_run "$etl" "$site" compare || return
     local password=$RUN_PASSWORD
     local host_a=$RUN_HOST_A port_a=$RUN_PORT_A container_a=$RUN_CONTAINER_A
@@ -355,8 +390,8 @@ compare_command() {
         started=$SECONDS
         echo "Step $step ..."
         case "$step" in
-            digest-a) run_digest_step digest-a "$digest_image" "$host_a" "$port_a" "$user" "$password" "$container_a" || return 1 ;;
-            digest-b) run_digest_step digest-b "$digest_image" "$host_b" "$port_b" "$user" "$password" "$container_b" || return 1 ;;
+            digest-a) run_digest_step digest-a "$digest_image" "$host_a" "$port_a" "$user" "$password" "$container_a" || return $? ;;
+            digest-b) run_digest_step digest-b "$digest_image" "$host_b" "$port_b" "$user" "$password" "$container_b" || return $? ;;
             compared)
                 rc=0
                 compare_results "$RESULTS_DIR/digest-a.tsv" "$RESULTS_DIR/digest-b.tsv" > "$RESULTS_DIR/compare.tsv" || rc=$?

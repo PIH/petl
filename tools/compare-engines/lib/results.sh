@@ -63,3 +63,62 @@ compare_results() {
     # Any line whose status (the 8th field) is only-*, error:* or differs makes the comparison fail.
     printf '%s\n' "$report" | awk -F '\t' '$8 ~ /^(only-|error:|differs)/ { bad = 1 } END { exit bad }'
 }
+
+# The awk functions that clean one PETL job status line. Driver errors quote data ("Duplicate entry
+# 'Jean'", `For input string: "Jean"`, "duplicate key value is (Jean, 12)"), so a kept line is cut at its
+# first single or double quote, and a "?" marks the cut. Tabs and carriage returns are dropped. A Failed
+# line carries a chain of causes after "after Xs: ", joined by " - caused by ". Cutting the whole line at
+# the first quote or "(" would lose the root cause, so each cause is cleaned on its own (cut at its first
+# quote or "("), and the causes are joined again.
+JOBS_LOG_AWK_FUNCTIONS='
+    function first_quote(p,    i, j) {
+        i = index(p, sq)
+        j = index(p, dq)
+        if (i == 0 || (j > 0 && j < i)) i = j
+        return i
+    }
+    function cut_cause(p,    i, j) {
+        i = first_quote(p)
+        j = index(p, "(")
+        if (i == 0 || (j > 0 && j < i)) i = j
+        if (i > 0) p = substr(p, 1, i - 1) "?"
+        return p
+    }
+    function sanitise(s,    i, rest, out, sep) {
+        gsub(/[\r\t]/, "", s)
+        if (s ~ /JobExecutionTask - Failed/ && match(s, /after [^:]*: /)) {
+            sep = " - caused by "
+            out = substr(s, 1, RSTART + RLENGTH - 1)
+            rest = substr(s, RSTART + RLENGTH)
+            i = index(rest, sep)
+            while (i > 0) {
+                out = out cut_cause(substr(rest, 1, i - 1)) sep
+                rest = substr(rest, i + length(sep))
+                i = index(rest, sep)
+            }
+            return out cut_cause(rest)
+        }
+        i = first_quote(s)
+        if (i > 0) s = substr(s, 1, i - 1) "?"
+        return s
+    }'
+
+# Reads PETL's output on stdin and passes every line through unchanged, while noting two things: it
+# creates the flag file when PETL printed its success line, and it writes the cleaned job status lines
+# (JobExecutionTask - Started, Succeeded, Failed) to the jobs file. Digest and full steps both use it, so
+# a step that does not finish still leaves its job lines to read, and only cleaned lines reach a file.
+scan_petl_output() { # <flag file> <jobs file>
+    awk -v flag="$1" -v jobs="$2" -v sq="'" -v dq='"' "$JOBS_LOG_AWK_FUNCTIONS"'
+        BEGIN { printf "" > jobs }
+        /PETL execution completed successfully/ { print "yes" > flag }
+        /JobExecutionTask - (Started|Succeeded|Failed)/ { print sanitise($0) > jobs }
+        { print }'
+}
+
+# Prints the last lines of a cleaned jobs log to stderr, so a step that did not finish shows where it
+# stopped. Prints nothing if the file is missing or empty.
+show_jobs_log_tail() { # <file>
+    [ -s "$1" ] || return 0
+    echo "Last job lines:" >&2
+    tail -n 10 "$1" | sed 's/^/  /' >&2
+}

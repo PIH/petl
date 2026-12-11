@@ -63,6 +63,7 @@ case "$*" in
         echo "2026-12-11 INFO  JobExecutionTask - Succeeded in 3s"
         echo "2026-12-11 WARN  JobExecutionTask - Failed after 1s: Duplicate entry 'Jean' for key"
         echo "2026-12-11 WARN  JobExecutionTask - Failed after 1s: The duplicate key value is (Jean, 12)."
+        echo '2026-12-11 WARN  JobExecutionTask - Failed after 1s: For input string: "Marie"'
         echo "2026-12-11 WARN  JobExecutionTask - Failed after 0.0s: PetlException: Error in statement 14 of 96 in sql/derivations/update_index_numbers.sql: select encounter_id, ROW_NUMBER() over (PARTITION by patient_id ... - caused by SQLServerException: Invalid object name 'prep_visit'. [SQL error code: 208, SQLState: S0002]"
         echo "2026-12-11 WARN  JobExecutionTask - Failed after 2s: PetlException: load failed - caused by SQLException: Duplicate entry 'Jean' for key 'PRIMARY'"
         [ -z "${STUB_FULL_FAIL:-}" ] || { echo "2026-12-11 ERROR JobExecutionTask - Failed after 1s: boom"; exit 1; }
@@ -75,13 +76,20 @@ cat > "$WORK/bin/git" <<'STUB'
 [ "$3" = rev-parse ] && echo "commit-of-$(basename "$2")"
 exit 0
 STUB
-chmod +x "$WORK/bin/docker" "$WORK/bin/git"
+cat > "$WORK/bin/timeout" <<'STUB'
+#!/bin/sh
+echo "timeout $*" >> "$STUB_LOG.timeout"
+[ -z "${STUB_TIMEOUT_CUT:-}" ] || exit 124
+shift
+exec "$@"
+STUB
+chmod +x "$WORK/bin/docker" "$WORK/bin/git" "$WORK/bin/timeout"
 
 fresh_home() {
     rm -rf "$COMPARE_ENGINES_HOME" "$STUB_LOG" "$STUB_LOG".*
     mkdir -p "$COMPARE_ENGINES_HOME/src/petl" "$COMPARE_ENGINES_HOME/src/zl-etl"
     printf 'PETL_BASE_IMAGE=petl:uhm3175-aaaaaaaaaaaa\nFULL_IMAGE=zl-etl-full:uhm3175-bbbbbbbbbbbb\nDIGEST_IMAGE=zl-etl-digest:uhm3175-cccccccccccc\n' \
-        > "$COMPARE_ENGINES_HOME/images.env"
+        > "$COMPARE_ENGINES_HOME/images-zl-etl.env"
     echo 's3cret"pw' > "$WORK/pw"
     today_ymd() { echo 2026-12-11; }
     sleep() { :; }
@@ -134,7 +142,9 @@ test_jobs_log_keeps_only_status_lines() {
     assert_not_contains "$log" ", 12"
     assert_contains "$log" "Failed after 1s: Duplicate entry ?"
     assert_contains "$log" "duplicate key value is ?"
-    assert_equals 6 "$(wc -l < "$RESULTS/full-b-jobs.log")"
+    assert_equals 7 "$(wc -l < "$RESULTS/full-b-jobs.log")"
+    assert_not_contains "$log" "Marie"
+    assert_contains "$log" "For input string: ?"
     assert_contains "$log" "Failed after 0.0s: PetlException: Error in statement 14 of 96 in sql/derivations/update_index_numbers.sql: select encounter_id, ROW_NUMBER? - caused by SQLServerException: Invalid object name ?"
     assert_contains "$log" "Failed after 2s: PetlException: load failed - caused by SQLException: Duplicate entry ?"
     assert_equals 1 "$(wc -l < "$RESULTS/full-a-warehouse.tsv")"
@@ -227,5 +237,37 @@ test_blank_lines_from_sqlcmd_are_dropped() {
     assert_equals 1 "$(wc -l < "$RESULTS/full-a-warehouse.tsv")"
     assert_equals 0 "$(grep -c '^$' "$RESULTS/full-a-warehouse.tsv" || true)"
     assert_equals 1 "$(wc -l < "$RESULTS/full-compare.tsv")"
+}
+
+test_unfinished_full_step_shows_the_tail_of_its_jobs_log() {
+    fresh_home
+    local out status=0
+    out=$(STUB_FULL_FAIL=1 run 2>&1) || status=$?
+    assert_equals 1 "$status"
+    assert_contains "$out" "Last job lines:"
+    assert_contains "$out" "Failed after 1s: boom"
+    assert_not_contains "$out" "Marie"
+}
+
+test_full_step_cut_by_the_deadline_is_partial_and_exits_3() {
+    fresh_home
+    fake_clock() {
+        printf '%s\n' "2026-12-11 16:00" "2026-12-11 16:00" "2026-12-11 17:00" > "$WORK/clock"
+        now_epoch() {
+            local t
+            t=$(head -n 1 "$WORK/clock")
+            [ "$(wc -l < "$WORK/clock")" -le 1 ] || sed -i 1d "$WORK/clock"
+            date -d "$t" +%s
+        }
+    }
+    fake_clock
+    local out status=0
+    out=$(STUB_TIMEOUT_CUT=1 run --stop-at=17:00 2>&1) || status=$?
+    assert_equals 3 "$status"
+    assert_contains "$out" "Stopped at the deadline"
+    assert_contains "$(cat "$STUB_LOG.timeout")" "timeout 3600 docker run --rm --init"
+    ls "$RESULTS"/full-a-jobs.log.partial-* > /dev/null
+    [ ! -f "$RESULTS/state" ] || assert_not_contains "$(cat "$RESULTS/state")" "full-a"
+    assert_contains "$(tail -n 1 "$STUB_LOG")" "rm -f compare-engines-sqlserver-a"
 }
 run_tests

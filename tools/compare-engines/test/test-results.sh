@@ -87,4 +87,42 @@ test_empty_first_file() {
     assert_equals "j${T}${T}1${T}${T}c${T}${T}1${T}only-b" "$(compare_results "$WORK/a" "$WORK/b" || true)"
 }
 
+
+test_scan_passes_everything_and_writes_clean_job_lines() {
+    local out
+    out=$(printf '%s\n' \
+        "INFO other: 12345" \
+        "INFO  JobExecutionTask - Started job a.yml" \
+        "WARN  JobExecutionTask - Failed after 1s: For input string: \"Jean\"" \
+        "WARN  JobExecutionTask - Failed after 1s: Duplicate entry 'Jean' for key - caused by X: bad \"Marie\" (12)" \
+        "PETL execution completed successfully" | scan_petl_output "$WORK/flag" "$WORK/jobs")
+    assert_equals 5 "$(wc -l <<<"$out")"
+    assert_equals yes "$(cat "$WORK/flag")"
+    assert_equals 3 "$(wc -l < "$WORK/jobs")"
+    assert_not_contains "$(cat "$WORK/jobs")" "Jean"
+    assert_not_contains "$(cat "$WORK/jobs")" "Marie"
+    assert_contains "$(cat "$WORK/jobs")" 'For input string: ?'
+    assert_contains "$(cat "$WORK/jobs")" "Duplicate entry ? - caused by X: bad ?"
+    assert_not_contains "$(cat "$WORK/jobs")" "12345"
+    rm -f "$WORK/flag"
+}
+
+test_scan_without_success_line_makes_no_flag_but_an_empty_jobs_file() {
+    rm -f "$WORK/flag"
+    echo "INFO nothing" | scan_petl_output "$WORK/flag" "$WORK/jobs2" > /dev/null
+    [ ! -e "$WORK/flag" ] || fail "flag made"
+    [ -f "$WORK/jobs2" ] && [ ! -s "$WORK/jobs2" ] || fail "jobs file should exist and be empty"
+}
+
+test_jobs_log_tail_shows_ten_lines() {
+    seq 1 15 | sed 's/^/line /' > "$WORK/tail"
+    local out
+    out=$(show_jobs_log_tail "$WORK/tail" 2>&1)
+    assert_contains "$out" "line 15"
+    assert_contains "$out" "line 6"
+    assert_not_contains "$out" "line 5"
+    : > "$WORK/empty"
+    assert_equals "" "$(show_jobs_log_tail "$WORK/empty" 2>&1)"
+}
+
 run_tests
