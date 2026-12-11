@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Tests for lib/results.sh. Run: tools/compare-engines/test/test-results.sh
+set -uo pipefail
+# shellcheck source=lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+in_container bash:5
+# shellcheck source=../lib/results.sh
+. "$REPO_ROOT/lib/results.sh"
+
+T=$'\t'
+WORK=$(mktemp -d)
+
+# digest <label> <status> <rows> <checksum> <columns_checksum> <ms_first> <ms_total> [error]: one result line
+digest() { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@" "${8:-}"; }
+
+test_extract_keeps_only_marker_lines() {
+    printf '%s\n' \
+        "2026-12-11 10:00:00 INFO  org.pih.petl.Foo - starting up" \
+        "2026-12-11 10:00:01 INFO  org.pih.petl.job.SqlExtractDigestJob - PETL-EXTRACT-DIGEST${T}zeta${T}ok${T}5${T}aa${T}bb${T}1${T}2${T}" \
+        "2026-12-11 10:00:02 INFO  org.pih.petl.job.SqlExtractDigestJob - PETL-EXTRACT-DIGEST${T}alpha${T}error${T}${T}${T}${T}${T}3${T}boom" \
+        "unrelated line" > "$WORK/log"
+    local out
+    out=$(extract_results < "$WORK/log")
+    assert_equals "alpha${T}error${T}${T}${T}${T}${T}3${T}boom"$'\n'"zeta${T}ok${T}5${T}aa${T}bb${T}1${T}2${T}" "$out"
+}
+
+test_same() {
+    digest j ok 10 c1 k1 5 100 > "$WORK/a"; digest j ok 10 c1 k1 6 110 > "$WORK/b"
+    local out; out=$(compare_results "$WORK/a" "$WORK/b")
+    assert_equals "j${T}10${T}10${T}c1${T}c1${T}100${T}110${T}same" "$out"
+}
+
+test_differs_on_checksum() {
+    digest j ok 10 c1 k1 5 100 > "$WORK/a"; digest j ok 10 c2 k1 5 100 > "$WORK/b"
+    assert_contains "$(compare_results "$WORK/a" "$WORK/b" || true)" "${T}differs"
+    digest j ok 11 c1 k1 5 100 > "$WORK/b"
+    assert_contains "$(compare_results "$WORK/a" "$WORK/b" || true)" "${T}differs"
+}
+
+test_error_on_one_side() {
+    digest j ok 10 c1 k1 5 100 > "$WORK/a"; digest j error "" "" "" "" 3 boom > "$WORK/b"
+    assert_contains "$(compare_results "$WORK/a" "$WORK/b" || true)" "${T}error:b"
+    assert_contains "$(compare_results "$WORK/b" "$WORK/a" || true)" "${T}error:a"
+    assert_contains "$(compare_results "$WORK/b" "$WORK/b" || true)" "${T}error:both"
+}
+
+test_only_in_one() {
+    digest j1 ok 1 c k 1 1 > "$WORK/a"; digest j2 ok 1 c k 1 1 > "$WORK/b"
+    local out; out=$(compare_results "$WORK/a" "$WORK/b" || true)
+    assert_contains "$out" "j1${T}1${T}${T}c${T}${T}1${T}${T}only-a"
+    assert_contains "$out" "j2${T}${T}1${T}${T}c${T}${T}1${T}only-b"
+}
+
+test_slower_needs_factor_and_minimum() {
+    digest j ok 1 c k 1 600 > "$WORK/a"; digest j ok 1 c k 1 1500 > "$WORK/b"
+    assert_contains "$(compare_results "$WORK/a" "$WORK/b")" "${T}slower"
+    assert_contains "$(compare_results "$WORK/b" "$WORK/a")" "${T}faster"
+    digest j ok 1 c k 1 100 > "$WORK/a"; digest j ok 1 c k 1 900 > "$WORK/b"
+    assert_contains "$(compare_results "$WORK/a" "$WORK/b")" "${T}same"
+    assert_contains "$(compare_results "$WORK/a" "$WORK/b" --slow-min-ms=500)" "${T}slower"
+    assert_contains "$(compare_results "$WORK/a" "$WORK/b" --slow-min-ms=500 --slow-factor=10)" "${T}same"
+}
+
+test_skipped_on_both_is_same() {
+    digest j skipped "" "" "" "" "" > "$WORK/a"; cp "$WORK/a" "$WORK/b"
+    assert_contains "$(compare_results "$WORK/a" "$WORK/b")" "${T}same"
+}
+
+test_columns_differ_flag() {
+    digest j ok 10 c1 k1 5 100 > "$WORK/a"; digest j ok 10 c1 k2 5 100 > "$WORK/b"
+    assert_contains "$(compare_results "$WORK/a" "$WORK/b")" "${T}same,columns-differ"
+}
+
+test_exit_status() {
+    digest j ok 10 c1 k1 5 100 > "$WORK/a"
+    compare_results "$WORK/a" "$WORK/a" > /dev/null || fail "same should exit 0"
+    digest j ok 10 c2 k1 5 100 > "$WORK/b"
+    ! compare_results "$WORK/a" "$WORK/b" > /dev/null || fail "differs should exit 1"
+    digest j ok 10 c1 k1 5 5000 > "$WORK/b"
+    compare_results "$WORK/a" "$WORK/b" > /dev/null || fail "slower should exit 0"
+    : > "$WORK/b"
+    ! compare_results "$WORK/a" "$WORK/b" > /dev/null || fail "only-a should exit 1"
+}
+
+run_tests
