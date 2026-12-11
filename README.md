@@ -398,6 +398,12 @@ This means that over time, any data that was previously loaded that is subsequen
 
 Configuration of incremental loading is tricky and likely will require significant testing to ensure it is working correctly and not losing any data.  One can change the logging level in application.yml for org.pih.petl.job.SqlServerImportJob to either DEBUG or TRACE for more detailed logging to help with troubleshooting.
 
+### sql-extract-digest
+
+Runs the `extract` section of an import (datasource, context, query, conditional), but does not load anything, so no `load` section is needed.  Instead it logs one INFO line, on the logger `org.pih.petl.job.SqlExtractDigestJob`, that digests the result set.  This lets the same extract be compared between runs, eg. against two database engines.  `label` is required.
+
+The line's fields are separated by tabs, with an empty field where nothing applies: `PETL-EXTRACT-DIGEST`, `label`, `status` (`ok`, `skipped` or `error`), `rows`, `checksum`, `columns_checksum`, `ms_to_first_row`, `ms_total`, `error`.  The checksums do not depend on row order.  A failing extract logs an `error` line (the first line of the message, cut at its first single quote, then `?`) and does not fail the job.  No data values are logged.
+
 ### pentaho-job
 
 This type of job executes a Pentaho Kettle Job (.kjb) file. The minimum required configuration property is the path to this file.

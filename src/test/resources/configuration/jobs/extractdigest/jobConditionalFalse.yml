@@ -1,0 +1,7 @@
+type: "sql-extract-digest"
+configuration:
+  label: "encounter-types"
+  extract:
+    datasource: "mysql-testcontainer.yml"
+    query: "query.sql"
+    conditional: "SELECT 1=2;"
