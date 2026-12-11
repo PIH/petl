@@ -100,13 +100,20 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
         socket=(-v /var/run/docker.sock:/var/run/docker.sock)
     fi
     set_petl_timeout
+    begin_petl_run "$step" "$container"
     # FULL_JOBS is a list of job files, so it is deliberately not quoted
     # shellcheck disable=SC2086
-    "${PETL_TIMEOUT[@]}" docker run --rm --init --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
+    "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
         "$image" $FULL_JOBS 2>&1 \
         | scan_petl_output "$finished" "$log.tmp" > /dev/null || rc=$?
     rm -f "$DS_CONFIG"
     DS_CONFIG=
+    # a step cut off by the deadline leaves its containers running (timeout only signals docker); stop them
+    if [ ! -f "$finished" ] && past_deadline; then
+        stop_petl_run
+    fi
+    PETL_CONTAINER=
+    STEP_ENDPOINT_CONTAINER=
     if [ ! -f "$finished" ]; then
         mv "$log.tmp" "$log.partial-$now"
         DS_TSV_TMP=

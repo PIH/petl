@@ -265,6 +265,8 @@ test_full_step_cut_by_the_deadline_is_partial_and_exits_3() {
     out=$(STUB_TIMEOUT_CUT=1 run --stop-at=17:00 2>&1) || status=$?
     assert_equals 3 "$status"
     assert_contains "$out" "Stopped at the deadline"
+    assert_contains "$(cat "$STUB_LOG")" "docker rm -f compare-engines-zl-etl-zl-central-full-a-"
+    assert_contains "$(cat "$STUB_LOG")" "docker stop mysql-a"
     assert_contains "$(cat "$STUB_LOG.timeout")" "timeout 3600 docker run --rm --init"
     ls "$RESULTS"/full-a-jobs.log.partial-* > /dev/null
     [ ! -f "$RESULTS/state" ] || assert_not_contains "$(cat "$RESULTS/state")" "full-a"

@@ -103,9 +103,25 @@ write_datasource_config() { # <file> <petl site> <host> <port> <user> <password>
     } >> "$file"
 }
 
+# Stops what a PETL run started, when the run is cut off or interrupted: the PETL container, by the name
+# the step gave it (timeout runs docker in its own process group, so Ctrl-C and TERM never reach it), and
+# the MySQL endpoint container the step was given, which PETL starts itself and would have stopped in its
+# own cleanup, had it been allowed to finish. Both quietly, and only if they exist.
+stop_petl_run() {
+    if [ -n "${PETL_CONTAINER:-}" ]; then
+        docker rm -f "$PETL_CONTAINER" > /dev/null 2>&1 || true
+    fi
+    if [ -n "${STEP_ENDPOINT_CONTAINER:-}" ]; then
+        docker stop "$STEP_ENDPOINT_CONTAINER" > /dev/null 2>&1 || true
+    fi
+    PETL_CONTAINER=
+    STEP_ENDPOINT_CONTAINER=
+}
+
 # Removes what a run leaves behind if it stops: the datasource config (it holds the password) and a
 # half-written TSV, and the throwaway SQL Server container of a full run (FULL_SQLSERVER, empty otherwise).
 cleanup_run() {
+    stop_petl_run
     rm -f "${DS_CONFIG:-}" "${DS_TSV_TMP:-}"
     DS_CONFIG=
     DS_TSV_TMP=
@@ -125,6 +141,13 @@ set_petl_timeout() {
     left=$((RUN_DEADLINE - $(now_epoch)))
     [ "$left" -ge 1 ] || left=1
     PETL_TIMEOUT=(timeout "$left")
+}
+
+# Names the PETL container of a step (unique to this run, so stop_petl_run can remove it) and notes the
+# endpoint container the step was given. Sets PETL_CONTAINER and STEP_ENDPOINT_CONTAINER.
+begin_petl_run() { # <step> <endpoint container>
+    PETL_CONTAINER="compare-engines-$ETL_NAME-$PETL_SITE-$1-$$"
+    STEP_ENDPOINT_CONTAINER=$2
 }
 
 # True when --stop-at was given and has been reached. Used after a step that did not finish, to tell a run
@@ -161,12 +184,19 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
         socket=(-v /var/run/docker.sock:/var/run/docker.sock)
     fi
     set_petl_timeout
-    "${PETL_TIMEOUT[@]}" docker run --rm --init --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
+    begin_petl_run "$step" "$container"
+    "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
         "$image" "compare-$PETL_SITE.yml" 2>&1 \
         | scan_petl_output "$finished" "$log.tmp" \
         | extract_results > "$tsv.tmp" || rc=$?
     rm -f "$DS_CONFIG"
     DS_CONFIG=
+    # a step cut off by the deadline leaves its containers running (timeout only signals docker); stop them
+    if [ ! -f "$finished" ] && past_deadline; then
+        stop_petl_run
+    fi
+    PETL_CONTAINER=
+    STEP_ENDPOINT_CONTAINER=
     if [ ! -f "$finished" ]; then
         mv "$tsv.tmp" "$tsv.partial-$now"
         mv "$log.tmp" "$log.partial-$now"

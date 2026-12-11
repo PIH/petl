@@ -224,6 +224,10 @@ test_interrupt_ends_the_run_cleanly() {
     ( STUB_KILL=1 run > /dev/null 2>&1 ) || status=$?
     assert_equals 143 "$status"
     assert_config_removed 1
+    # the PETL container is named, and the trap removes it and stops the endpoint container the step was given
+    assert_contains "$(grep 'zl-etl-digest' "$STUB_LOG" | sed -n 1p)" "--name compare-engines-zl-etl-zl-central-digest-a-"
+    assert_contains "$(cat "$STUB_LOG")" "docker rm -f compare-engines-zl-etl-zl-central-digest-a-"
+    assert_contains "$(cat "$STUB_LOG")" "docker stop mysql-a"
     [ ! -f "$RESULTS/state" ] || assert_not_contains "$(cat "$RESULTS/state")" "digest-a"
     assert_equals 1 "$(grep -c 'zl-etl-digest' "$STUB_LOG")"
     [ ! -e "$RESULTS/digest-a.tsv.tmp" ] || fail "half-written TSV left"
@@ -366,6 +370,8 @@ test_step_cut_by_the_deadline_is_partial_and_exits_3() {
     out=$(STUB_TIMEOUT_CUT=1 run --stop-at=17:00 2>&1) || status=$?
     assert_equals 3 "$status"
     assert_contains "$out" "Stopped at the deadline"
+    assert_contains "$(cat "$STUB_LOG")" "docker rm -f compare-engines-zl-etl-zl-central-digest-a-"
+    assert_contains "$(cat "$STUB_LOG")" "docker stop mysql-a"
     assert_contains "$out" "digest-a"
     ls "$RESULTS"/digest-a.tsv.partial-* > /dev/null
     [ ! -e "$RESULTS/digest-a.tsv" ] || fail "cut TSV promoted"
@@ -394,6 +400,14 @@ test_setup_images_are_per_etl() {
     out=$(image_tag third-etl DIGEST_IMAGE 2>&1) || status=$?
     assert_equals 1 "$status"
     assert_contains "$out" "compare-engines setup third-etl"
+}
+
+
+test_a_finished_step_stops_nothing() {
+    fresh_home
+    run > /dev/null
+    assert_not_contains "$(cat "$STUB_LOG")" "docker stop"
+    assert_not_contains "$(cat "$STUB_LOG")" "docker rm -f"
 }
 
 run_tests

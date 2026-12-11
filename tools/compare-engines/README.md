@@ -119,12 +119,16 @@ is redone from its start. If PETL ended without its success line (it failed, ran
 
 - `--stop-at=HH:MM` is a time later today, in 24 hours. Before each step the tool checks the time,
   and if it has passed, prints the steps left and exits with status 3. A step that is already running at
-  that time is stopped too: PETL runs under `timeout` for the seconds left, which sends it TERM (the
-  container runs with `--init`, so the JVM receives it). The cut step counts as unfinished: its files are
+  that time is stopped too: PETL runs under `timeout` for the seconds left, which sends TERM to
+  `docker run`. The container's entrypoint shell stops, so the JVM is not shut down cleanly; the tool then
+  removes the PETL container (each one is named `compare-engines-<etl>-<site>-<step>-<pid>`) and stops
+  the MySQL container given as that side's `:container`, which PETL would otherwise have stopped itself.
+  The cut step counts as unfinished: its files are
   kept as `.partial-<time>`, it is not recorded in `state`, and the command exits with status 3 saying it
   stopped at the deadline. Run the same command again to carry on; the cut step is redone from its start.
-- To stop a run now, press Ctrl-C. The tool cleans up (removes the config file and the SQL Server
-  container) and exits. A plain `kill -TERM` also works, but waits for the current step's
+- To stop a run now, press Ctrl-C. The tool cleans up (removes the config file, the PETL container, the SQL
+  Server container, and stops the MySQL container it was given) and exits. A plain `kill -TERM` also works,
+  but waits for the current step's
   foreground command to end first.
 - The results are for one day, because the nightly refresh replaces the databases. A rerun on
   another day refuses to resume and asks for `--fresh`, which moves the old results aside
