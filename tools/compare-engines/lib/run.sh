@@ -103,11 +103,15 @@ write_datasource_config() { # <file> <petl site> <host> <port> <user> <password>
 }
 
 # Removes what a run leaves behind if it stops: the datasource config (it holds the password) and a
-# half-written TSV.
+# half-written TSV, and the throwaway SQL Server container of a full run (FULL_SQLSERVER, empty otherwise).
 cleanup_run() {
     rm -f "${DS_CONFIG:-}" "${DS_TSV_TMP:-}"
     DS_CONFIG=
     DS_TSV_TMP=
+    if [ -n "${FULL_SQLSERVER:-}" ]; then
+        docker rm -f "$FULL_SQLSERVER" > /dev/null 2>&1 || true
+        FULL_SQLSERVER=
+    fi
 }
 
 # Runs one side's digest job and writes its result lines to $RESULTS_DIR/<step>.tsv. An existing TSV
@@ -250,44 +254,49 @@ now_epoch() {
     date +%s
 }
 
-# compare <etl> <site> --a=<host:port[:container]> --b=<host:port[:container]> [--user=U]
-#   [--password-file=F] [--stop-at=HH:MM] [--fresh]
-# Runs digest-a, digest-b and compared, recording each in $RESULTS_DIR/state, and skips the ones already
-# done. Before each step it checks --stop-at (today's HH:MM, fixed when the command starts, so a step that
-# runs past midnight still stops): when reached it prints what is left and returns 3. The results are
-# for one day: the nightly refresh replaces the databases, so resuming on another day needs --fresh,
-# which moves the old results aside and starts over.
-compare_command() {
-    local etl=${1:-} site=${2:-} spec_a= spec_b= user=root password_file= stop_at= fresh=no have_stop=no arg
-    [ -n "$etl" ] && [ -n "$site" ] || { echo "usage: compare-engines compare <etl> <site> --a=host:port[:container] --b=host:port[:container] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh]" >&2; return 2; }
-    shift 2
+# Reads the options compare and full share into RUN_SPEC_A, RUN_SPEC_B, RUN_USER, RUN_PASSWORD_FILE,
+# RUN_STOP_AT, RUN_DEADLINE (epoch seconds, or empty) and RUN_FRESH. Returns 2 on a bad or missing one.
+# --stop-at is today's HH:MM, turned into a deadline when the command starts, so a step that runs past
+# midnight still stops.
+parse_run_args() { # <command name> <args>...
+    local name=$1 arg have_stop=no
+    shift
+    RUN_SPEC_A= RUN_SPEC_B= RUN_USER=root RUN_PASSWORD_FILE= RUN_STOP_AT= RUN_DEADLINE= RUN_FRESH=no
     for arg in "$@"; do
         case "$arg" in
-            --a=*) spec_a=${arg#--a=} ;;
-            --b=*) spec_b=${arg#--b=} ;;
-            --user=*) user=${arg#--user=} ;;
-            --password-file=*) password_file=${arg#--password-file=} ;;
-            --stop-at=*) stop_at=${arg#--stop-at=}; have_stop=yes ;;
-            --fresh) fresh=yes ;;
-            *) echo "compare: unknown option $arg" >&2; return 2 ;;
+            --a=*) RUN_SPEC_A=${arg#--a=} ;;
+            --b=*) RUN_SPEC_B=${arg#--b=} ;;
+            --user=*) RUN_USER=${arg#--user=} ;;
+            --password-file=*) RUN_PASSWORD_FILE=${arg#--password-file=} ;;
+            --stop-at=*) RUN_STOP_AT=${arg#--stop-at=}; have_stop=yes ;;
+            --fresh) RUN_FRESH=yes ;;
+            *) echo "$name: unknown option $arg" >&2; return 2 ;;
         esac
     done
-    [ -n "$spec_a" ] && [ -n "$spec_b" ] || { echo "compare: --a and --b are required" >&2; return 2; }
-    local deadline=
+    [ -n "$RUN_SPEC_A" ] && [ -n "$RUN_SPEC_B" ] || { echo "$name: --a and --b are required" >&2; return 2; }
     if [ "$have_stop" = yes ]; then
-        [[ "$stop_at" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "compare: --stop-at must be HH:MM (24 hours, two digits each), not '$stop_at'" >&2; return 2; }
-        deadline=$(date -d "$(today_ymd) $stop_at" +%s) || return 2
+        [[ "$RUN_STOP_AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "$name: --stop-at must be HH:MM (24 hours, two digits each), not '$RUN_STOP_AT'" >&2; return 2; }
+        RUN_DEADLINE=$(date -d "$(today_ymd) $RUN_STOP_AT" +%s) || return 2
     fi
+}
 
+# Loads the site and the two endpoints (RUN_HOST_A, RUN_PORT_A, RUN_CONTAINER_A, and the same for B),
+# points RESULTS_DIR at <site>/<a>-vs-<b> and handles --fresh and the run date, reads the password into
+# RUN_PASSWORD, and installs the traps that remove the password-bearing config and half-written TSV
+# however the run ends. INT and TERM must also end the run: otherwise bash would carry on and start the
+# next step. Results are for one day: the nightly refresh replaces the databases, so resuming on another
+# day needs --fresh, which moves the old results aside and starts over.
+prepare_run() { # <etl> <site> <command name>
+    local etl=$1 site=$2 name_a name_b
     ETL_NAME=$etl
     load_site "$etl" "$site" || return 1
-    parse_endpoint "$spec_a" || return 2
-    local host_a=$ENDPOINT_HOST port_a=$ENDPOINT_PORT container_a=$ENDPOINT_CONTAINER name_a=$ENDPOINT_NAME
-    parse_endpoint "$spec_b" || return 2
-    local host_b=$ENDPOINT_HOST port_b=$ENDPOINT_PORT container_b=$ENDPOINT_CONTAINER name_b=$ENDPOINT_NAME
+    parse_endpoint "$RUN_SPEC_A" || return 2
+    RUN_HOST_A=$ENDPOINT_HOST RUN_PORT_A=$ENDPOINT_PORT RUN_CONTAINER_A=$ENDPOINT_CONTAINER name_a=$ENDPOINT_NAME
+    parse_endpoint "$RUN_SPEC_B" || return 2
+    RUN_HOST_B=$ENDPOINT_HOST RUN_PORT_B=$ENDPOINT_PORT RUN_CONTAINER_B=$ENDPOINT_CONTAINER name_b=$ENDPOINT_NAME
     RESULTS_DIR="$RESULTS_DIR/$name_a-vs-$name_b"
 
-    if [ "$fresh" = yes ] && [ -d "$RESULTS_DIR" ]; then
+    if [ "$RUN_FRESH" = yes ] && [ -d "$RESULTS_DIR" ]; then
         mv "$RESULTS_DIR" "$RESULTS_DIR.old-$(date +%Y%m%d-%H%M%S)"
     fi
     if [ -f "$RESULTS_DIR/run-date" ] && [ "$(cat "$RESULTS_DIR/run-date")" != "$(today_ymd)" ]; then
@@ -297,33 +306,52 @@ compare_command() {
     mkdir -p "$RESULTS_DIR"
     [ -f "$RESULTS_DIR/run-date" ] || today_ymd > "$RESULTS_DIR/run-date"
 
-    local password=
-    if [ -n "$password_file" ]; then
-        [ -f "$password_file" ] || { echo "No password file $password_file" >&2; return 1; }
-        password=$(cat "$password_file")
+    RUN_PASSWORD=
+    if [ -n "$RUN_PASSWORD_FILE" ]; then
+        [ -f "$RUN_PASSWORD_FILE" ] || { echo "No password file $RUN_PASSWORD_FILE" >&2; return 1; }
+        RUN_PASSWORD=$(cat "$RUN_PASSWORD_FILE")
     fi
-    local digest_image
-    digest_image=$(image_tag DIGEST_IMAGE) || return 1
 
-    # Remove the password-bearing config and a half-written TSV however the run ends. INT and TERM
-    # must also end the run: otherwise bash would carry on and start the next step.
     DS_CONFIG=
     DS_TSV_TMP=
     trap cleanup_run EXIT
     trap 'cleanup_run; exit 130' INT
     trap 'cleanup_run; exit 143' TERM
+}
 
-    local step started left s rc
+# Returns 3, saying which of the given steps are left, if --stop-at has been reached; else 0.
+deadline_reached() { # <steps>...
+    local s left=
+    [ -n "$RUN_DEADLINE" ] && [ "$(now_epoch)" -ge "$RUN_DEADLINE" ] || return 0
+    for s in "$@"; do
+        step_done "$s" || left="$left $s"
+    done
+    echo "Stopped: --stop-at=$RUN_STOP_AT reached. Steps left:$left" >&2
+    return 3
+}
+
+# compare <etl> <site> --a=<host:port[:container]> --b=<host:port[:container]> [--user=U]
+#   [--password-file=F] [--stop-at=HH:MM] [--fresh]
+# Runs digest-a, digest-b and compared, recording each in $RESULTS_DIR/state, and skips the ones already
+# done. Before each step it checks --stop-at: when reached it prints what is left and returns 3.
+compare_command() {
+    local etl=${1:-} site=${2:-}
+    [ -n "$etl" ] && [ -n "$site" ] || { echo "usage: compare-engines compare <etl> <site> --a=host:port[:container] --b=host:port[:container] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh]" >&2; return 2; }
+    shift 2
+    parse_run_args compare "$@" || return 2
+    local user=$RUN_USER
+    local digest_image
+    # Checked before prepare_run, which would create the results directory
+    digest_image=$(image_tag DIGEST_IMAGE) || return 1
+    prepare_run "$etl" "$site" compare || return
+    local password=$RUN_PASSWORD
+    local host_a=$RUN_HOST_A port_a=$RUN_PORT_A container_a=$RUN_CONTAINER_A
+    local host_b=$RUN_HOST_B port_b=$RUN_PORT_B container_b=$RUN_CONTAINER_B
+
+    local step started rc
     for step in digest-a digest-b compared; do
         step_done "$step" && continue
-        if [ -n "$deadline" ] && [ "$(now_epoch)" -ge "$deadline" ]; then
-            left=
-            for s in digest-a digest-b compared; do
-                step_done "$s" || left="$left $s"
-            done
-            echo "Stopped: --stop-at=$stop_at reached. Steps left:$left" >&2
-            return 3
-        fi
+        deadline_reached digest-a digest-b compared || return 3
         started=$SECONDS
         echo "Step $step ..."
         case "$step" in

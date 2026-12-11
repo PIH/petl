@@ -3,7 +3,7 @@
 #   compare-engines setup <etl> [--petl-ref=UHM-3175] [--etl-ref=main]
 #   compare-engines compare <etl> <site> --a=host:port[:container] --b=host:port[:container]
 #       [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh]
-#   compare-engines full ...   (not implemented yet)
+#   compare-engines full <etl> <site> --a=... --b=...   (same options as compare)
 set -euo pipefail
 
 TOOL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -17,12 +17,14 @@ export COMPARE_ENGINES_HOME="${COMPARE_ENGINES_HOME:-$TOOL_DIR/work}"
 . "$TOOL_DIR/lib/results.sh"
 # shellcheck source=lib/run.sh
 . "$TOOL_DIR/lib/run.sh"
+# shellcheck source=lib/full.sh
+. "$TOOL_DIR/lib/full.sh"
 
 command=${1:-}
 [ $# -eq 0 ] || shift
 case "$command" in
     setup) setup_command "$@" ;;
     compare) compare_command "$@" ;;
-    full) echo "full: not implemented yet" >&2; exit 2 ;;
+    full) full_command "$@" ;;
     *) echo "usage: compare-engines setup|compare|full ..." >&2; exit 2 ;;
 esac

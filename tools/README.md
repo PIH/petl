@@ -150,3 +150,7 @@ To add a new source DB variant (e.g. MySQL 9.1):
 No changes to `run-test.sh` are needed.
 
 To add a new target DB variant, add a compose file at `containers/<type>_<version>.yml` and pass `--target-type` and `--target-version` accordingly.
+
+## Comparing MySQL engines
+
+`compare-engines/` runs an ETL's extracts (or its whole load) on two MySQL servers and compares the results. See [its README](compare-engines/README.md).

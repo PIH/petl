@@ -1,0 +1,139 @@
+# compare-engines
+
+Runs the same ETL on two MySQL servers (for example MySQL 5.6 and 8.4) and compares what comes out.
+It was built for UHM-3175, the MySQL upgrade. The design, and why it is built this way, is in
+[the design document](https://github.com/PIH/mirebalais-puppet/blob/UHM-3175/docs/mysql-upgrade/designs/2026-12-11-petl-sql-comparison.md).
+
+There are two ways to compare:
+
+- `compare` runs only the extract queries, as a "digest": for each job it records a row count, a
+  checksum and the time taken. It never loads anything. This is the quick one.
+- `full` runs the whole ETL load into a throwaway SQL Server, once per MySQL server, and then
+  checksums every warehouse column. This is the thorough one.
+
+## The data rule
+
+Only counts, checksums, timings, job names and sanitised errors leave the MySQL servers' host. No
+data value is ever printed or written to a file by this tool. If you change it, keep that true.
+Results are safe to attach to a ticket; the databases themselves are not.
+
+## What you need
+
+Docker, git and Bash on the host. Nothing else is installed on the host: PETL and the ETL run in
+images that `setup` builds. Those images are tagged by their content (never `latest`) and are never
+pushed.
+
+## Setup
+
+```
+compare-engines setup zl-etl [--petl-ref=UHM-3175] [--etl-ref=main]
+```
+
+Checks out PETL and the ETL under `work/src/`, builds the images and writes their tags to
+`work/images.env`. Run it again to pick up new commits.
+
+## Compare
+
+```
+compare-engines compare zl-etl zl-central \
+    --a=localhost:3306:mysql-a --b=localhost:3307 \
+    [--user=root] [--password-file=FILE] [--stop-at=HH:MM] [--fresh]
+```
+
+`--a` and `--b` are the two servers, as `host:port` or `host:port:container`. Use the third part
+when PETL should start and stop the server's Docker container itself (as it does on petl-test).
+The ETL's site names are listed in `etl/zl-etl.conf`.
+
+The steps are `digest-a`, `digest-b` and `compared`. The results go to
+`work/results/<etl>/<site>/<a>-vs-<b>/`:
+
+- `digest-a.tsv`, `digest-b.tsv`: one line per job.
+- `compare.tsv`: one line per job, side by side.
+- `summary.txt`: counts per status, commits, image tags, server versions, server variables that
+  differ, the host's size and the seconds each step took.
+
+## Full
+
+```
+compare-engines full zl-etl zl-central --a=localhost:3306:mysql-a --b=localhost:3307
+```
+
+Takes the same options as `compare`. For each side, one after the other, it:
+
+1. starts a SQL Server container named `compare-engines-sqlserver-a` (or `-b`), on
+   `127.0.0.1:14331` (or `14332`), with a password made for this run, and creates the database;
+2. runs the site's full jobs (from `etl/zl-etl.conf`) with PETL, from that MySQL server into that
+   SQL Server;
+3. saves only PETL's job status lines (`JobExecutionTask - Started`, `Succeeded`, `Failed`) as
+   `full-a-jobs.log`;
+4. checksums every column of every table in the warehouse (`templates/warehouse-checksums.sql`) into
+   `full-a-warehouse.tsv`;
+5. removes the SQL Server container.
+
+The steps are `full-a`, `full-b` and `full-compared`. The comparison is in `full-compare.tsv`, with
+the counts per status in `full-summary.txt`. A line there is a `table.column`, and the same
+statuses apply as below.
+
+`full` needs enough memory for one SQL Server at a time. It is slow: a whole site's load, twice.
+
+## What the statuses mean
+
+Each line of `compare.tsv` has a status:
+
+| Status | Meaning |
+| --- | --- |
+| `same` | Same row count and checksum on both sides, and similar time. |
+| `differs` | The row count or the checksum is different. Needs a look. |
+| `slower` | Same data, but B took more than twice as long as A (and at least a second). |
+| `faster` | The reverse of `slower`. |
+| `only-a`, `only-b` | The job ran on one side only. |
+| `error:a`, `error:b`, `error:both` | The job failed on that side. |
+| `,columns-differ` after a status | Only the checksum over the column list differs. |
+
+`same`, `slower` and `faster` pass. `error` on B only is a compatibility problem to fix in the ETL's
+SQL or in PETL. A `differs` is checked for nondeterminism first: some queries pick one row out of
+several with `ORDER BY ... LIMIT 1` and no unique last sort key, so the two engines can break the tie
+differently. The fix for those is to add the tie-breaker to the ETL's SQL, not to change the upgrade.
+The design explains this under "Reading the results".
+
+## Stopping and resuming
+
+Each finished step is recorded in the `state` file, and a rerun skips it. A step that did not finish
+is redone from its start; what it printed is kept as `.partial-<time>`.
+
+- `--stop-at=HH:MM` is a time later today, in 24 hours. Before each step the tool checks the time,
+  and if it has passed, prints the steps left and exits with status 3. Run the same command
+  again to carry on. A step that has started is not cut short by `--stop-at`.
+- To stop a run now, press Ctrl-C. The tool cleans up (removes the config file and the SQL Server
+  container) and exits. A plain `kill -TERM` also works, but waits for the current step's
+  foreground command to end first.
+- The results are for one day, because the nightly refresh replaces the databases. A rerun on
+  another day refuses to resume and asks for `--fresh`, which moves the old results aside
+  (`<dir>.old-<time>`) and starts over.
+
+## Using it anywhere
+
+Nothing here is specific to petl-test. Any two MySQL servers that the host can reach work:
+give them as `--a=host:port` and `--b=host:port`, with `--user` and `--password-file` (the one
+account must work on both). Leave out the container part and the servers are not started or stopped
+for you.
+
+## Security notes
+
+- When a container is given, the digest (or full) PETL container gets the Docker socket. That is
+  Docker control of the host. It is needed so PETL can start and stop the MySQL container, so only
+  run this on a host where that is acceptable.
+- The MySQL password and the SQL Server password are passed to Docker through the environment, never on a
+  command line. They are still visible to `docker inspect` for anyone in the docker group, which is
+  root-equivalent anyway.
+- The generated `config/application.yml` holds the passwords. It is written with mode 0600, and
+  removed when the step ends or the run stops.
+
+## Tests
+
+```
+for t in tools/compare-engines/test/test-*.sh; do ZL_ETL_DIR=/path/to/zl-etl "$t"; done
+```
+
+The tests run in a throwaway `bash:5` container with `docker` and `git` replaced by stubs, so nothing
+is built or run. `ZL_ETL_DIR` is a zl-etl checkout, for the tests that compare against it.
