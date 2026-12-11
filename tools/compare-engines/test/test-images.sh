@@ -60,23 +60,36 @@ test_petl_image_build() {
     [[ "$PETL_BASE_IMAGE" =~ ^petl:uhm3175-[0-9a-f]{12}$ ]] || fail "bad tag $PETL_BASE_IMAGE"
 }
 
+# Prints the `extract:` section of a job file (from that line to the next key at the same indent, or the
+# end of the file), without carriage returns: zl-etl's files have CRLF line endings.
+extract_section() { # <file>
+    tr -d '\r' < "$1" | awk '
+        /^  extract:/ { in_section = 1 }
+        in_section && /^  [^ ]/ && !/^  extract:/ { exit }
+        in_section { print }
+    '
+}
+
 test_digest_template_keeps_extract_section() {
-    # the extract section as it is in zl-etl's import-to-table-partition.yml
-    local template="$REPO_ROOT/templates/digest-import.yml" extract
-    extract='    datasource: "openmrs-${siteName}.yml"
-    query:  "sql/extractions/${tableName}.sql"
-    context: "sql/utils/context.sql"
-    conditional: "${conditional}"'
-    assert_contains "$(cat "$template")" "$extract"
+    local template="$REPO_ROOT/templates/digest-import.yml" theirs="${ZL_ETL_DIR:-}/jobs/import-to-table-partition.yml"
     assert_contains "$(cat "$template")" 'type: "sql-extract-digest"'
     assert_contains "$(cat "$template")" 'label: "${tableName}"'
     assert_not_contains "$(cat "$template")" "load:"
     assert_not_contains "$(cat "$template")" "sqlserver-bulk-import"
-    if [ -n "${ZL_ETL_DIR:-}" ] && [ -d "$ZL_ETL_DIR/jobs" ]; then
-        assert_contains "$(cat "$ZL_ETL_DIR/jobs/import-to-table-partition.yml")" "$extract"
+    assert_contains "$(extract_section "$template")" 'conditional: "${conditional}"'
+    if [ -f "$theirs" ]; then
+        # the whole section, so the digest runs exactly the extract production runs
+        assert_equals "$(extract_section "$theirs")" "$(extract_section "$template")"
+    else
+        echo "skipped the comparison with zl-etl: no checkout (set ZL_ETL_DIR)"
     fi
 }
 
+test_extract_section_comparison_detects_a_change() {
+    local template="$REPO_ROOT/templates/digest-import.yml" altered="$WORK/altered.yml"
+    sed 's|sql/utils/context.sql|sql/utils/other.sql|' "$template" > "$altered"
+    [ "$(extract_section "$template")" != "$(extract_section "$altered")" ] || fail "a changed line went unnoticed"
+}
 test_compare_job_per_site() {
     make_checkouts job
     build_all > /dev/null
