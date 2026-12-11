@@ -107,11 +107,12 @@ JOBS_LOG_AWK_FUNCTIONS='
 # creates the flag file when PETL printed its success line, and it writes the cleaned job status lines
 # (JobExecutionTask - Started, Succeeded, Failed) to the jobs file. Digest and full steps both use it, so
 # a step that does not finish still leaves its job lines to read, and only cleaned lines reach a file.
+# The jobs file is flushed after each line, so it can be followed with tail -f while a step runs.
 scan_petl_output() { # <flag file> <jobs file>
     awk -v flag="$1" -v jobs="$2" -v sq="'" -v dq='"' "$JOBS_LOG_AWK_FUNCTIONS"'
         BEGIN { printf "" > jobs }
         /PETL execution completed successfully/ { print "yes" > flag }
-        /JobExecutionTask - (Started|Succeeded|Failed)/ { print sanitise($0) > jobs }
+        /JobExecutionTask - (Started|Succeeded|Failed)/ { print sanitise($0) > jobs; fflush(jobs) }
         { print }'
 }
 
