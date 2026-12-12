@@ -51,6 +51,10 @@ site `mirebalais` (container `haiti_mirebalais_mysql`), and `hiv` is the one res
 (`haiti_haitihiv_mysql`); the other sites have the same name in both places (`lacolline` is
 `haiti_lacolline_mysql`). `--a` and `--b` name the containers and ports, so give the restored name there.
 
+sl-etl, ces-etl and liberia-etl have their own files in `etl/`, with the sites, partitions and load
+templates from each ETL's `refresh-<site>.yml`. The digest runs each ETL's own `extract` section from
+its import template, so the queries digested are the ones the ETL runs.
+
 The steps are `digest-a`, `digest-b` and `compared`. The results go to
 `$COMPARE_ENGINES_HOME/results/<etl>/<site>/<a>-vs-<b>/` (`COMPARE_ENGINES_HOME` defaults to `work/`
 beside the tool):
@@ -170,8 +174,11 @@ Nothing is installed outside Docker and `work/`. To remove it, delete the images
 ## Tests
 
 ```
-for t in tools/compare-engines/test/test-*.sh; do ZL_ETL_DIR=/path/to/zl-etl "$t"; done
+for t in tools/compare-engines/test/test-*.sh; do
+    ZL_ETL_DIR=/path/to/zl-etl SL_ETL_DIR=... CES_ETL_DIR=... LIBERIA_ETL_DIR=... "$t"
+done
 ```
 
 The tests run in a throwaway `bash:5` container with `docker` and `git` replaced by stubs, so nothing
-is built or run. `ZL_ETL_DIR` is a zl-etl checkout, for the tests that compare against it.
+is built or run. `ZL_ETL_DIR`, `SL_ETL_DIR`, `CES_ETL_DIR` and `LIBERIA_ETL_DIR` are checkouts of each ETL, for the tests
+that compare against them; a test skips any that is not set.

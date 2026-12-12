@@ -1,19 +1,15 @@
-# Replaces zl-etl's import-to-table-partition.yml in the digest image. Takes the same parameters:
+# The head of the job that replaces an ETL's import template in the digest image (the template named by
+# import_template in etl/<etl>.conf). The image build appends the ETL's own `extract:` section to it, so the
+# digest runs exactly the extract production runs, with the same parameters:
 
 # ${tableName}
 # ${siteName}
 # ${partitionNum}
-# ${conditional}
+# ${conditional} (zl-etl only)
 
-# It runs the same extract, but logs a digest of the rows (count, checksums, times) instead of loading
-# them. There is no load section.
+# It logs a digest of the rows (count, checksums, times) instead of loading them. There is no load section.
 
 type: "sql-extract-digest"
 description: "Digesting ${tableName} from ${siteName}"
 configuration:
   label: "${tableName}"
-  extract:
-    datasource: "openmrs-${siteName}.yml"
-    query:  "sql/extractions/${tableName}.sql"
-    context: "sql/utils/context.sql"
-    conditional: "${conditional}"

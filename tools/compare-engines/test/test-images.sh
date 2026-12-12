@@ -48,6 +48,9 @@ make_checkouts() { # <job file content>
     echo "app" > "$home/src/zl-etl/application-docker.yml"
 }
 
+# An import job like the ETLs' import-to-table-partition.yml (zl-etl's has CRLF line endings and a conditional)
+IMPORT_JOB=$'type: "sqlserver-bulk-import"\r\ndescription: "Importing ${tableName}"\r\nconfiguration:\r\n  extract:\r\n    datasource: "openmrs-${siteName}.yml"\r\n    query:  "sql/extractions/${tableName}.sql"\r\n    context: "sql/utils/context.sql"\r\n    conditional: "${conditional}"\r\n  load:\r\n    datasource: "warehouse.yml"\r\n    table: "${tableName}"'
+
 # Builds everything and prints the two ETL image tags
 build_all() {
     build_petl_image > /dev/null
@@ -56,7 +59,7 @@ build_all() {
 }
 
 test_petl_image_build() {
-    make_checkouts job
+    make_checkouts "$IMPORT_JOB"
     build_petl_image
     assert_contains "$(cat "$STUB_LOG")" "build.sh package -DskipTests -Dmaven.source.skip=true -Dmaven.javadoc.skip=true"
     assert_contains "$(cat "$STUB_LOG")" "docker build -f Dockerfile.runtime -t $PETL_BASE_IMAGE"
@@ -73,28 +76,51 @@ extract_section() { # <file>
     '
 }
 
-test_digest_template_keeps_extract_section() {
-    local template="$REPO_ROOT/templates/digest-import.yml" theirs="${ZL_ETL_DIR:-}/jobs/import-to-table-partition.yml"
+test_digest_template_is_the_header_only() {
+    local template="$REPO_ROOT/templates/digest-import.yml"
     assert_contains "$(cat "$template")" 'type: "sql-extract-digest"'
     assert_contains "$(cat "$template")" 'label: "${tableName}"'
     assert_not_contains "$(cat "$template")" "load:"
-    assert_not_contains "$(cat "$template")" "sqlserver-bulk-import"
-    assert_contains "$(extract_section "$template")" 'conditional: "${conditional}"'
-    if [ -f "$theirs" ]; then
-        # the whole section, so the digest runs exactly the extract production runs
-        assert_equals "$(extract_section "$theirs")" "$(extract_section "$template")"
-    else
-        echo "skipped the comparison with zl-etl: no checkout (set ZL_ETL_DIR)"
-    fi
+    assert_not_contains "$(grep -v "^#" "$template")" "extract:"
+}
+
+test_digest_import_runs_the_etls_own_extract() {
+    make_checkouts "$IMPORT_JOB"
+    build_all > /dev/null
+    local digest="$STUB_LOG.ctx/3/overrides/jobs/import-to-table-partition.yml"
+    # the whole section, so the digest runs exactly the extract production runs
+    assert_equals "$(extract_section "$COMPARE_ENGINES_HOME/src/zl-etl/jobs/import-to-table-partition.yml")" "$(extract_section "$digest")"
+    assert_contains "$(cat "$digest")" 'type: "sql-extract-digest"'
+    assert_contains "$(cat "$digest")" 'conditional: "${conditional}"'
+    assert_not_contains "$(cat "$digest")" "load:"
+    assert_not_contains "$(cat "$digest")" "sqlserver-bulk-import"
+    assert_not_contains "$(cat "$digest")" $'\r'
+}
+
+test_digest_import_without_conditional_has_none() {
+    # sl-etl, ces-etl and liberia-etl have no conditional: PETL would run an unset ${conditional} as SQL
+    make_checkouts "$(grep -v conditional <<<"$IMPORT_JOB")"
+    build_all > /dev/null
+    assert_not_contains "$(grep -v "^#" "$STUB_LOG.ctx/3/overrides/jobs/import-to-table-partition.yml")" "conditional"
+}
+
+test_digest_build_fails_without_an_extract_section() {
+    make_checkouts "type: \"sql-execution\""
+    build_petl_image > /dev/null
+    local out status=0
+    out=$(build_etl_images zl-etl 2>&1) || status=$?
+    [ "$status" -ne 0 ] || fail "expected a failure"
+    assert_contains "$out" "no extract section"
 }
 
 test_extract_section_comparison_detects_a_change() {
-    local template="$REPO_ROOT/templates/digest-import.yml" altered="$WORK/altered.yml"
-    sed 's|sql/utils/context.sql|sql/utils/other.sql|' "$template" > "$altered"
-    [ "$(extract_section "$template")" != "$(extract_section "$altered")" ] || fail "a changed line went unnoticed"
+    local job="$WORK/job.yml" altered="$WORK/altered.yml"
+    printf '%s\n' "$IMPORT_JOB" > "$job"
+    sed 's|sql/utils/context.sql|sql/utils/other.sql|' "$job" > "$altered"
+    [ "$(extract_section "$job")" != "$(extract_section "$altered")" ] || fail "a changed line went unnoticed"
 }
 test_compare_job_per_site() {
-    make_checkouts job
+    make_checkouts "$IMPORT_JOB"
     build_all > /dev/null
     local ctx="$STUB_LOG.ctx/3/overrides/jobs" site
     for site in $(list_sites zl-etl); do
@@ -111,7 +137,7 @@ test_compare_job_per_site() {
 }
 
 test_same_inputs_same_tag() {
-    make_checkouts job
+    make_checkouts "$IMPORT_JOB"
     local first second
     first=$(build_all)
     second=$(build_all)
@@ -120,7 +146,7 @@ test_same_inputs_same_tag() {
 }
 
 test_changed_input_changes_tag() {
-    make_checkouts job
+    make_checkouts "$IMPORT_JOB"
     local before after third
     before=$(build_all)
     echo "changed" >> "$COMPARE_ENGINES_HOME/src/zl-etl/jobs/import-to-table-partition.yml"
@@ -134,20 +160,20 @@ test_changed_input_changes_tag() {
 }
 
 test_full_image_has_no_overrides() {
-    make_checkouts job
+    make_checkouts "$IMPORT_JOB"
     build_all > /dev/null
     local ctx="$STUB_LOG.ctx/2"
     [ -d "$ctx/overrides" ] || fail "no overrides dir"
     assert_equals "0" "$(find "$ctx/overrides" -type f | wc -l | tr -d ' ')"
-    assert_equals "job" "$(cat "$ctx/jobs/import-to-table-partition.yml")"
+    assert_equals "$IMPORT_JOB" "$(cat "$ctx/jobs/import-to-table-partition.yml")"
     assert_contains "$(cat "$STUB_LOG")" "-t zl-etl-full:uhm3175-"
 }
 
 test_maven_build_image_built_only_when_missing() {
-    make_checkouts job
+    make_checkouts "$IMPORT_JOB"
     build_petl_image > /dev/null
     assert_not_contains "$(cat "$STUB_LOG")" "build-docker-image.sh"
-    make_checkouts job
+    make_checkouts "$IMPORT_JOB"
     NO_MAVEN_IMAGE=1 build_petl_image > /dev/null
     assert_contains "$(cat "$STUB_LOG")" "build-docker-image.sh"
 }

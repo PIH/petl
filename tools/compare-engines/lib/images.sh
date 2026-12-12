@@ -85,6 +85,21 @@ build_from_context() { # <context dir> <name> <variable>
     printf -v "$variable" '%s' "$tag"
 }
 
+# Writes the digest job that replaces an ETL's import template: templates/digest-import.yml, then the
+# `extract:` section of the ETL's own import template (to the next key at its indent), without carriage
+# returns. So the digest runs exactly the extract production runs, with or without a conditional (an unset
+# ${conditional} would be left as it is, and run as SQL).
+write_digest_import() { # <ETL import template> <output file>
+    local extract
+    extract=$(tr -d '\r' < "$1" | awk '
+        /^  extract:/ { in_section = 1 }
+        in_section && /^  [^ ]/ && !/^  extract:/ { exit }
+        in_section { print }
+    ')
+    [ -n "$extract" ] || { echo "$1 has no extract section; the digest needs one" >&2; return 1; }
+    { cat "$CONFIG_TOOL_DIR/templates/digest-import.yml"; printf '%s\n' "$extract"; } > "$2"
+}
+
 # Builds the ETL's two images on PETL_BASE_IMAGE: FULL_IMAGE with the ETL as it is, and DIGEST_IMAGE with
 # its import template replaced by the digest one and a compare-<site>.yml per site added.
 build_etl_images() { # <etl>
@@ -104,7 +119,7 @@ build_etl_images() { # <etl>
     cp -R "$src/datasources" "$src/jobs" "$src/application-docker.yml" "$context/"
     cp "$CONFIG_TOOL_DIR/templates/Dockerfile" "$context/Dockerfile"
     mkdir -p "$context/overrides/jobs"
-    cp "$CONFIG_TOOL_DIR/templates/digest-import.yml" "$context/overrides/jobs/$import_template"
+    write_digest_import "$src/jobs/$import_template" "$context/overrides/jobs/$import_template" || { rm -rf "$context"; return 1; }
     write_compare_jobs "$etl" "$context/overrides/jobs"
     build_from_context "$context" "$etl-digest" DIGEST_IMAGE
 }
