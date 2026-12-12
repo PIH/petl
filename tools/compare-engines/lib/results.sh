@@ -1,0 +1,125 @@
+# shellcheck shell=bash
+# Digest result lines from PETL's sql-extract-digest job: pull them out of a log, and compare two runs
+# (engine A against engine B) job by job. Source this file; it has no side effects. Only the digest
+# fields are ever printed (label, status, counts, checksums, timings, error), never data values.
+
+DIGEST_MARKER="PETL-EXTRACT-DIGEST"
+
+# Reads a log on stdin and prints one tab-separated line per digest result, sorted by label, with the
+# log prefix and the marker removed. Sorting makes the later comparison independent of job order.
+# Fields: label status rows checksum columns_checksum ms_to_first_row ms_total error
+extract_results() {
+    awk -v marker="$DIGEST_MARKER" '
+        {
+            i = index($0, marker)
+            if (i > 0) print substr($0, i + length(marker) + 1)
+        }
+    ' | LC_ALL=C sort -t "$(printf '\t')" -k1,1
+}
+
+# Compares two files made by extract_results, and prints one line per label found in either:
+#   label rows_a rows_b checksum_a checksum_b ms_a ms_b status
+# ms is the job's total time. A job is "slower" when B takes more than --slow-factor times A and at
+# least --slow-min-ms; "faster" is the reverse. The status ",columns-differ" is appended when only the
+# columns checksum differs. Returns 1 if any job is only-*, error:* or differs, so a caller can stop.
+compare_results() {
+    local file_a=$1 file_b=$2
+    shift 2
+    local factor=2 min_ms=1000 arg
+    for arg in "$@"; do
+        case "$arg" in
+            --slow-factor=*) factor=${arg#--slow-factor=} ;;
+            --slow-min-ms=*) min_ms=${arg#--slow-min-ms=} ;;
+            *) echo "compare_results: unknown option $arg" >&2; return 2 ;;
+        esac
+    done
+
+    local report tab
+    tab=$(printf '\t')
+    report=$(awk -F '\t' -v OFS='\t' -v factor="$factor" -v min_ms="$min_ms" '
+        # Each input line starts with its side (a or b), so an empty file A cannot be mistaken for B.
+        $1 == "a" { l = $2; seen[l] = 1; in_a[l] = 1; st_a[l] = $3; rows_a[l] = $4; sum_a[l] = $5; col_a[l] = $6; ms_a[l] = $8 }
+        $1 == "b" { l = $2; seen[l] = 1; in_b[l] = 1; st_b[l] = $3; rows_b[l] = $4; sum_b[l] = $5; col_b[l] = $6; ms_b[l] = $8 }
+        END {
+            for (l in seen) {
+                status = "same"
+                if (!(l in in_b)) status = "only-a"
+                else if (!(l in in_a)) status = "only-b"
+                else if (st_a[l] == "error" && st_b[l] == "error") status = "error:both"
+                else if (st_a[l] == "error") status = "error:a"
+                else if (st_b[l] == "error") status = "error:b"
+                else if (rows_a[l] != rows_b[l] || sum_a[l] != sum_b[l]) status = "differs"
+                else if (ms_b[l] + 0 > factor * ms_a[l] && ms_b[l] + 0 >= min_ms) status = "slower"
+                else if (ms_a[l] + 0 > factor * ms_b[l] && ms_a[l] + 0 >= min_ms) status = "faster"
+                if (status !~ /^(only|error|differs)/ && col_a[l] != col_b[l]) status = status ",columns-differ"
+                print l, rows_a[l], rows_b[l], sum_a[l], sum_b[l], ms_a[l], ms_b[l], status
+            }
+        }
+    ' <(sed "s/^/a$tab/" "$file_a"; sed "s/^/b$tab/" "$file_b") | LC_ALL=C sort -t "$tab" -k1,1)
+
+    if [ -n "$report" ]; then
+        printf '%s\n' "$report"
+    fi
+    # Any line whose status (the 8th field) is only-*, error:* or differs makes the comparison fail.
+    printf '%s\n' "$report" | awk -F '\t' '$8 ~ /^(only-|error:|differs)/ { bad = 1 } END { exit bad }'
+}
+
+# The awk functions that clean one PETL job status line. Driver errors quote data ("Duplicate entry
+# 'Jean'", `For input string: "Jean"`, "duplicate key value is (Jean, 12)"), so a kept line is cut at its
+# first single or double quote, and a "?" marks the cut. Tabs and carriage returns are dropped. A Failed
+# line carries a chain of causes after "after Xs: ", joined by " - caused by ". Cutting the whole line at
+# the first quote or "(" would lose the root cause, so each cause is cleaned on its own (cut at its first
+# quote or "("), and the causes are joined again.
+JOBS_LOG_AWK_FUNCTIONS='
+    function first_quote(p,    i, j) {
+        i = index(p, sq)
+        j = index(p, dq)
+        if (i == 0 || (j > 0 && j < i)) i = j
+        return i
+    }
+    function cut_cause(p,    i, j) {
+        i = first_quote(p)
+        j = index(p, "(")
+        if (i == 0 || (j > 0 && j < i)) i = j
+        if (i > 0) p = substr(p, 1, i - 1) "?"
+        return p
+    }
+    function sanitise(s,    i, rest, out, sep) {
+        gsub(/[\r\t]/, "", s)
+        if (s ~ /JobExecutionTask - Failed/ && match(s, /after [^:]*: /)) {
+            sep = " - caused by "
+            out = substr(s, 1, RSTART + RLENGTH - 1)
+            rest = substr(s, RSTART + RLENGTH)
+            i = index(rest, sep)
+            while (i > 0) {
+                out = out cut_cause(substr(rest, 1, i - 1)) sep
+                rest = substr(rest, i + length(sep))
+                i = index(rest, sep)
+            }
+            return out cut_cause(rest)
+        }
+        i = first_quote(s)
+        if (i > 0) s = substr(s, 1, i - 1) "?"
+        return s
+    }'
+
+# Reads PETL's output on stdin and passes every line through unchanged, while noting two things: it
+# creates the flag file when PETL printed its success line, and it writes the cleaned job status lines
+# (JobExecutionTask - Started, Succeeded, Failed) to the jobs file. Digest and full steps both use it, so
+# a step that does not finish still leaves its job lines to read, and only cleaned lines reach a file.
+# The jobs file is flushed after each line, so it can be followed with tail -f while a step runs.
+scan_petl_output() { # <flag file> <jobs file>
+    awk -v flag="$1" -v jobs="$2" -v sq="'" -v dq='"' "$JOBS_LOG_AWK_FUNCTIONS"'
+        BEGIN { printf "" > jobs }
+        /PETL execution completed successfully/ { print "yes" > flag }
+        /JobExecutionTask - (Started|Succeeded|Failed)/ { print sanitise($0) > jobs; fflush(jobs) }
+        { print }'
+}
+
+# Prints the last lines of a cleaned jobs log to stderr, so a step that did not finish shows where it
+# stopped. Prints nothing if the file is missing or empty.
+show_jobs_log_tail() { # <file>
+    [ -s "$1" ] || return 0
+    echo "Last job lines:" >&2
+    tail -n 10 "$1" | sed 's/^/  /' >&2
+}

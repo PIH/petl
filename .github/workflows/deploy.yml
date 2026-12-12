@@ -26,6 +26,9 @@ jobs:
         server-username-env-var: MAVEN_DEPLOY_USERNAME
         server-password-env-var: MAVEN_DEPLOY_PASSWORD
 
+    - name: Run tests against MySQL 8.4
+      run: mvn -B test --file pom.xml -Dpetl.test.mysql.version=8.4
+
     - name: Deploy snapshot
       run: mvn -B deploy --file pom.xml
       env:

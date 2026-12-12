@@ -1,4 +1,4 @@
 databaseType: "mysql"
-url: "jdbc:tc:mysql:5.6:///openmrs?TC_INITSCRIPT=mysql-testcontainer-init.sql&TC_DAEMON=true&useLegacyDatetimeCode=false&serverTimezone=${user.timezone}"
+url: "jdbc:tc:mysql:${petl.test.mysql.version:5.6}:///openmrs?allowPublicKeyRetrieval=true&TC_MY_CNF=mysql-conf&TC_INITSCRIPT=mysql-testcontainer-init.sql&TC_DAEMON=true&useLegacyDatetimeCode=false&serverTimezone=${user.timezone}"
 user: "root"
 password: "root"
