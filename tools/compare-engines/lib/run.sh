@@ -161,6 +161,29 @@ report_deadline_stop() { # <step> <kept file>
     echo "Stopped at the deadline: --stop-at=$RUN_STOP_AT was reached while $1 was running, so it was stopped; what it printed is kept in $2. Run the command again to redo this step." >&2
 }
 
+# Prints the time zone PETL runs in: PETL_TZ, else the host's, else UTC. Production PETL runs on the host,
+# so its JVM is in the host's zone; in a container it would be in UTC, and with serverTimezone=${user.timezone}
+# the driver would then take the database to be in UTC too. A function so tests can replace it.
+petl_timezone() {
+    local zone=${PETL_TZ:-}
+    [ -n "$zone" ] || zone=$(cat /etc/timezone 2> /dev/null) || true
+    [ -n "$zone" ] || zone=$(readlink /etc/localtime 2> /dev/null | sed -n 's#.*/zoneinfo/##p')
+    echo "${zone:-UTC}"
+}
+
+# Prints today's date (YYYY-MM-DD) in PETL's time zone, the zone the databases are in. A function so tests
+# can replace it.
+petl_date() {
+    TZ=$(petl_timezone) date +%Y-%m-%d
+}
+
+# Prints the distinct dates the digest steps ran on, as recorded in digest-a.dates and digest-b.dates.
+# Results that use the current date (an age, "the past year") can differ when there is more than one.
+digest_dates() {
+    cat "$RESULTS_DIR/digest-a.dates" "$RESULTS_DIR/digest-b.dates" 2> /dev/null | tr ' ' '\n' | sed '/^$/d' \
+        | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//'
+}
+
 # Runs one side's digest job and writes its result lines to $RESULTS_DIR/<step>.tsv, and PETL's cleaned
 # job status lines to <step>-jobs.log. Earlier files of the step (left by an interrupted run) are moved
 # aside. PETL's log goes only through scan_petl_output and extract_results. The step counts as done only
@@ -171,7 +194,7 @@ report_deadline_stop() { # <step> <kept file>
 # A container is given the Docker socket because PETL starts and stops it itself (as it does on petl-test).
 run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <user> <password> <container>
     local step=$1 image=$2 host=$3 port=$4 user=$5 password=$6 container=$7
-    local tsv="$RESULTS_DIR/$step.tsv" log="$RESULTS_DIR/$step-jobs.log" finished="$RESULTS_DIR/$step.finished" rc=0 now
+    local tsv="$RESULTS_DIR/$step.tsv" log="$RESULTS_DIR/$step-jobs.log" finished="$RESULTS_DIR/$step.finished" rc=0 now started_on
     local socket=()
     now=$(date +%Y%m%d-%H%M%S)
     [ ! -f "$tsv" ] || mv "$tsv" "$tsv.partial-$now"
@@ -185,7 +208,8 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
     fi
     set_petl_timeout
     begin_petl_run "$step" "$container"
-    "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
+    started_on=$(petl_date)
+    "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host -e "TZ=$(petl_timezone)" "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
         "$image" "compare-$PETL_SITE.yml" 2>&1 \
         | scan_petl_output "$finished" "$log.tmp" \
         | extract_results > "$tsv.tmp" || rc=$?
@@ -213,6 +237,7 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
     rm -f "$finished"
     mv "$tsv.tmp" "$tsv"
     mv "$log.tmp" "$log"
+    echo "$started_on $(petl_date)" > "$RESULTS_DIR/$step.dates"
     DS_TSV_TMP=
     if [ "$rc" -ne 0 ]; then
         echo "$step: PETL exit status $rc, but it finished (see error rows in $tsv)" >&2
@@ -277,6 +302,10 @@ summary_body() { # <host a> <port a> <host b> <port b> <user> <password> <compar
     differing_variables "$vars_a" "$vars_b" | sed 's/^/  /'
     echo "nproc: $(nproc)"
     echo "memory: $(awk '/^MemTotal:/ { print $2 " kB" }' /proc/meminfo)"
+    echo "Dates the digests ran on ($(petl_timezone)): $(digest_dates)"
+    if [ "$(digest_dates | wc -w)" -gt 1 ]; then
+        echo "WARNING: the digests did not all run on the same date, so results that use the current date can differ"
+    fi
     echo "Seconds per step:"
     awk '{ print "  " $1 ": " $2 }' "$RESULTS_DIR/state"
     echo "  compared: $7"
@@ -433,6 +462,9 @@ compare_command() {
                     echo "Differences found: see $RESULTS_DIR/compare.tsv and summary.txt"
                 else
                     echo "No differences: see $RESULTS_DIR/summary.txt"
+                fi
+                if [ "$(digest_dates | wc -w)" -gt 1 ]; then
+                    echo "WARNING: the digests did not all run on the same date ($(digest_dates)), so results that use the current date can differ"
                 fi
                 ;;
         esac

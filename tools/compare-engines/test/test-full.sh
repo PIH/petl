@@ -272,4 +272,11 @@ test_full_step_cut_by_the_deadline_is_partial_and_exits_3() {
     [ ! -f "$RESULTS/state" ] || assert_not_contains "$(cat "$RESULTS/state")" "full-a"
     assert_contains "$(tail -n 1 "$STUB_LOG")" "rm -f compare-engines-sqlserver-a"
 }
+
+test_full_petl_runs_in_the_given_time_zone() {
+    fresh_home
+    PETL_TZ=America/Port-au-Prince run > /dev/null
+    assert_equals 2 "$(grep 'zl-etl-full' "$STUB_LOG" | grep -c -- '-e TZ=America/Port-au-Prince ')"
+}
+
 run_tests

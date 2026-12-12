@@ -61,7 +61,13 @@ beside the tool):
   `.partial-<time>` beside the partial TSV.
 - `compare.tsv`: one line per job, side by side.
 - `summary.txt`: counts per status, commits, image tags, server versions, server variables that
-  differ, the host's size and the seconds each step took.
+  differ, the dates the digests ran on, the host's size and the seconds each step took.
+- `digest-a.dates`, `digest-b.dates`: the date each digest started and finished.
+
+PETL runs in the host's time zone, as production PETL does (it runs on the host, not in a container), or
+in `PETL_TZ` if that is set. Its job logs are then in that zone too. Results that use the current date (an
+age, "the past year") depend on the day the digest ran, so when the digests did not all run on the same
+date, the summary and the command's output say so: a difference in such a job is then not the engine's.
 
 ## Full
 

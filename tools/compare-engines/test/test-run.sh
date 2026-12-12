@@ -403,6 +403,45 @@ test_setup_images_are_per_etl() {
 }
 
 
+
+test_petl_runs_in_the_given_or_host_time_zone() {
+    fresh_home
+    PETL_TZ=America/Port-au-Prince run > /dev/null
+    assert_equals 2 "$(grep 'zl-etl-digest' "$STUB_LOG" | grep -c -- '-e TZ=America/Port-au-Prince ')"
+    fresh_home
+    run > /dev/null
+    assert_contains "$(grep 'zl-etl-digest' "$STUB_LOG" | sed -n 1p)" "-e TZ=$(petl_timezone) "
+}
+
+# Makes petl_date return the given dates, one per call, then the last one forever
+fake_dates() { # <date>...
+    printf '%s\n' "$@" > "$WORK/dates"
+    petl_date() {
+        head -n 1 "$WORK/dates"
+        [ "$(wc -l < "$WORK/dates")" -le 1 ] || sed -i 1d "$WORK/dates"
+    }
+}
+
+test_summary_gives_the_digests_dates() {
+    fresh_home
+    fake_dates 2026-12-11
+    local out
+    out=$(run)
+    assert_contains "$(cat "$RESULTS/summary.txt")" "Dates the digests ran on ($(petl_timezone)): 2026-12-11"
+    assert_not_contains "$(cat "$RESULTS/summary.txt")" "WARNING"
+    assert_not_contains "$out" "WARNING"
+}
+
+test_digests_on_different_dates_are_warned_about() {
+    fresh_home
+    fake_dates 2026-12-11 2026-12-11 2026-12-11 2026-12-12
+    local out
+    out=$(run)
+    assert_contains "$(cat "$RESULTS/summary.txt")" "Dates the digests ran on ($(petl_timezone)): 2026-12-11 2026-12-12"
+    assert_contains "$(cat "$RESULTS/summary.txt")" "WARNING: the digests did not all run on the same date"
+    assert_contains "$out" "WARNING: the digests did not all run on the same date"
+}
+
 test_a_finished_step_stops_nothing() {
     fresh_home
     run > /dev/null

@@ -103,7 +103,7 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
     begin_petl_run "$step" "$container"
     # FULL_JOBS is a list of job files, so it is deliberately not quoted
     # shellcheck disable=SC2086
-    "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
+    "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host -e "TZ=$(petl_timezone)" "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
         "$image" $FULL_JOBS 2>&1 \
         | scan_petl_output "$finished" "$log.tmp" > /dev/null || rc=$?
     rm -f "$DS_CONFIG"
