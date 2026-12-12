@@ -40,7 +40,7 @@ host builds it with PETL's `build-docker-image.sh`, which needs `unzip` on the h
 ```
 compare-engines compare zl-etl zl-central \
     --a=localhost:3306:mysql-a --b=localhost:3307 \
-    [--user=root] [--password-file=FILE] [--stop-at=HH:MM] [--fresh]
+    [--user=root] [--password-file=FILE] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]
 ```
 
 `--a` and `--b` are the two servers, as `host:port` or `host:port:container`. Use the third part
@@ -72,6 +72,13 @@ PETL runs in the host's time zone, as production PETL does (it runs on the host,
 in `PETL_TZ` if that is set. Its job logs are then in that zone too. Results that use the current date (an
 age, "the past year") depend on the day the digest ran, so when the digests did not all run on the same
 date, the summary and the command's output say so: a difference in such a job is then not the engine's.
+
+`--jobs=hiv_patient,tb_lab_results` digests only those jobs of the site, for a rerun after fixing them,
+without the hours the rest take. The jobs are the `tableName` names in the site's load template, and a name
+that is not there stops the run before anything else. The harness writes a copy of the load template with
+only those jobs, and a job that runs it, under `jobs-only/` in the results directory and mounts both into
+the digest container, so the images are the same as for a whole run. The results go to
+`<a>-vs-<b>-jobs-<job>+<job>/`, so the whole run's results stay as they are. `full` has no `--jobs`.
 
 ## Full
 

@@ -99,6 +99,15 @@ run() { # <extra options>...
     full_command zl-etl zl-central --a=localhost:3306:mysql-a --b=localhost:3307 --password-file="$WORK/pw" "$@"
 }
 
+test_full_refuses_jobs() {
+    fresh_home
+    local out status=0
+    out=$(run --jobs=t1 2>&1) || status=$?
+    assert_equals 2 "$status"
+    assert_contains "$out" "full: --jobs is for compare only"
+    assert_not_contains "$(cat "$STUB_LOG" 2>/dev/null)" "docker run"
+}
+
 test_full_runs_one_side_at_a_time() {
     fresh_home
     run > /dev/null

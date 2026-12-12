@@ -442,6 +442,67 @@ test_digests_on_different_dates_are_warned_about() {
     assert_contains "$out" "WARNING: the digests did not all run on the same date"
 }
 
+# zl-central's load template in the fake zl-etl checkout, with three jobs and a line after them
+write_load_template() {
+    mkdir -p "$COMPARE_ENGINES_HOME/src/zl-etl/jobs"
+    printf 'type: "job-pipeline"\r\nconfiguration:\r\n  jobs:\r\n    - path: "create-source-views-and-functions.yml"\r\n        iterations:\r\n          - tableName: "t1"\r\n          - tableName: "t2"\r\n          - tableName: "t3"\r\n    - path: "after.yml"\r\n' \
+        > "$COMPARE_ENGINES_HOME/src/zl-etl/jobs/load-common-data-from-openmrs.yml"
+}
+
+test_jobs_digests_only_those_jobs_into_their_own_results() {
+    fresh_home
+    write_load_template
+    run --jobs=t1,t3 > /dev/null
+    local dir="$RESULTS-jobs-t1+t3" runs
+    runs=$(grep '^docker run' "$STUB_LOG" | grep -c 'zl-etl-digest:uhm3175-cccccccccccc compare-jobs-zl-central.yml')
+    assert_equals 2 "$runs"
+    assert_contains "$(grep '^docker run' "$STUB_LOG" | head -n 1)" "$dir/jobs-only/compare-jobs-zl-central.yml:/home/petl/configurations/jobs/compare-jobs-zl-central.yml:ro"
+    assert_contains "$(grep '^docker run' "$STUB_LOG" | head -n 1)" "$dir/jobs-only/jobs-load-common-data-from-openmrs.yml:/home/petl/configurations/jobs/jobs-load-common-data-from-openmrs.yml:ro"
+    assert_equals 'type: "job-pipeline"
+configuration:
+  jobs:
+    - path: "create-source-views-and-functions.yml"
+        iterations:
+          - tableName: "t1"
+          - tableName: "t3"
+    - path: "after.yml"' "$(cat "$dir/jobs-only/jobs-load-common-data-from-openmrs.yml")"
+    assert_contains "$(cat "$dir/jobs-only/compare-jobs-zl-central.yml")" 'path: "jobs-load-common-data-from-openmrs.yml"'
+    assert_contains "$(cat "$dir/jobs-only/compare-jobs-zl-central.yml")" 'partitionNum: "6"'
+    [ -f "$dir/compare.tsv" ] || fail "no compare.tsv in $dir"
+    [ ! -e "$RESULTS" ] || fail "the whole run's results directory was made"
+}
+
+test_jobs_without_it_runs_the_whole_template() {
+    fresh_home
+    write_load_template
+    run > /dev/null
+    assert_not_contains "$(cat "$STUB_LOG")" "jobs-only"
+    assert_equals 2 "$(grep '^docker run' "$STUB_LOG" | grep -c ' compare-zl-central.yml')"
+}
+
+test_jobs_unknown_job_stops_before_anything() {
+    fresh_home
+    write_load_template
+    local out status=0
+    out=$(run --jobs=t1,nope,t9 2>&1) || status=$?
+    assert_equals 2 "$status"
+    assert_contains "$out" "Not a job in load-common-data-from-openmrs.yml: nope t9"
+    [ ! -e "$RESULTS-jobs-t1+nope+t9" ] || fail "results directory made for a misspelt job"
+    assert_not_contains "$(cat "$STUB_LOG" 2>/dev/null)" "docker run"
+}
+
+test_jobs_rejects_bad_format() {
+    fresh_home
+    write_load_template
+    local out status bad
+    for bad in "" "t1," ",t1" "t1 t2" "t1;rm"; do
+        status=0
+        out=$(run "--jobs=$bad" 2>&1) || status=$?
+        assert_equals 2 "$status"
+        assert_contains "$out" "--jobs takes job names separated by commas"
+    done
+}
+
 test_a_finished_step_stops_nothing() {
     fresh_home
     run > /dev/null

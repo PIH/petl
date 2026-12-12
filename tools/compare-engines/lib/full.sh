@@ -167,6 +167,7 @@ full_command() {
         esac
     done
     parse_run_args full "${args[@]}" || return 2
+    [ -z "$RUN_JOBS" ] || { echo "full: --jobs is for compare only; full loads every job the site's refresh runs" >&2; return 2; }
     local user=$RUN_USER full_image
     full_image=$(image_tag "$etl" FULL_IMAGE) || return 1
     FULL_SQLSERVER=

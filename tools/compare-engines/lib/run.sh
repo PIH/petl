@@ -192,6 +192,51 @@ digest_dates() {
 # and the last job lines are shown. With --stop-at the run is also cut off at the deadline (timeout sends
 # TERM, which docker passes to the container; --init makes PETL's JVM receive it) and the step returns 3.
 # A container is given the Docker socket because PETL starts and stops it itself (as it does on petl-test).
+# The site's load template in the ETL checkout the images were built from (load_site sets LOAD_TEMPLATE).
+site_load_template() { # <etl>
+    printf '%s\n' "${COMPARE_ENGINES_HOME:-./work}/src/$1/jobs/$LOAD_TEMPLATE"
+}
+
+# Fails, naming them, if any of the jobs (comma-separated) is not a `- tableName: "<job>"` line of the
+# site's load template: a misspelt job would otherwise give an empty comparison that looks like a pass.
+check_jobs_in_template() { # <etl> <jobs>
+    local template job missing=()
+    template=$(site_load_template "$1")
+    [ -f "$template" ] || { echo "No load template $template (run setup first)" >&2; return 1; }
+    for job in ${2//,/ }; do
+        tr -d '\r' < "$template" | grep -q "^ *- tableName: \"$job\"\$" || missing+=("$job")
+    done
+    [ ${#missing[@]} -eq 0 ] || { echo "Not a job in $LOAD_TEMPLATE: ${missing[*]}" >&2; return 1; }
+}
+
+# For --jobs: writes jobs-<load template>, the site's load template with only those jobs' tableName lines
+# left, and compare-jobs-<site>.yml, which runs it as compare-<site>.yml runs the whole template. Both are
+# mounted into the digest container, so the images stay as they are.
+write_jobs_only() { # <etl> <jobs> <directory>
+    local template
+    template=$(site_load_template "$1")
+    mkdir -p "$3"
+    tr -d '\r' < "$template" | awk -v jobs=",$2," '
+        /^ *- tableName: "/ {
+            name = $0
+            sub(/^ *- tableName: "/, "", name)
+            sub(/".*/, "", name)
+            if (index(jobs, "," name ",") == 0) next
+        }
+        { print }
+    ' > "$3/jobs-$LOAD_TEMPLATE" || return 1
+    cat > "$3/compare-jobs-$PETL_SITE.yml" <<YML || return 1
+type: "iterating-job"
+description: "Digest the extractions $2 for $PETL_SITE"
+configuration:
+  iterations:
+    - siteName: "$PETL_SITE"
+      partitionNum: "$PARTITION"
+  jobTemplate:
+    path: "jobs-$LOAD_TEMPLATE"
+YML
+}
+
 run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <user> <password> <container>
     local step=$1 image=$2 host=$3 port=$4 user=$5 password=$6 container=$7
     local tsv="$RESULTS_DIR/$step.tsv" log="$RESULTS_DIR/$step-jobs.log" finished="$RESULTS_DIR/$step.finished" rc=0 now started_on
@@ -206,11 +251,18 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
     if [ -n "$container" ]; then
         socket=(-v /var/run/docker.sock:/var/run/docker.sock)
     fi
+    # With --jobs, the two job files written by write_jobs_only are mounted beside the image's, and run instead
+    local job="compare-$PETL_SITE.yml" jobs_only=()
+    if [ -n "${JOBS_ONLY_DIR:-}" ]; then
+        job="compare-jobs-$PETL_SITE.yml"
+        jobs_only=(-v "$JOBS_ONLY_DIR/$job:/home/petl/configurations/jobs/$job:ro"
+            -v "$JOBS_ONLY_DIR/jobs-$LOAD_TEMPLATE:/home/petl/configurations/jobs/jobs-$LOAD_TEMPLATE:ro")
+    fi
     set_petl_timeout
     begin_petl_run "$step" "$container"
     started_on=$(petl_date)
     "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host -e "TZ=$(petl_timezone)" "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
-        "$image" "compare-$PETL_SITE.yml" 2>&1 \
+        "${jobs_only[@]}" "$image" "$job" 2>&1 \
         | scan_petl_output "$finished" "$log.tmp" \
         | extract_results > "$tsv.tmp" || rc=$?
     rm -f "$DS_CONFIG"
@@ -355,7 +407,7 @@ now_epoch() {
 parse_run_args() { # <command name> <args>...
     local name=$1 arg have_stop=no
     shift
-    RUN_SPEC_A= RUN_SPEC_B= RUN_USER=root RUN_PASSWORD_FILE= RUN_STOP_AT= RUN_DEADLINE= RUN_FRESH=no
+    RUN_SPEC_A= RUN_SPEC_B= RUN_USER=root RUN_PASSWORD_FILE= RUN_STOP_AT= RUN_DEADLINE= RUN_FRESH=no RUN_JOBS=
     for arg in "$@"; do
         case "$arg" in
             --a=*) RUN_SPEC_A=${arg#--a=} ;;
@@ -364,6 +416,9 @@ parse_run_args() { # <command name> <args>...
             --password-file=*) RUN_PASSWORD_FILE=${arg#--password-file=} ;;
             --stop-at=*) RUN_STOP_AT=${arg#--stop-at=}; have_stop=yes ;;
             --fresh) RUN_FRESH=yes ;;
+            --jobs=*)
+                RUN_JOBS=${arg#--jobs=}
+                [[ "$RUN_JOBS" =~ ^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$ ]] || { echo "$name: --jobs takes job names separated by commas, not '$RUN_JOBS'" >&2; return 2; } ;;
             *) echo "$name: unknown option $arg" >&2; return 2 ;;
         esac
     done
@@ -389,6 +444,12 @@ prepare_run() { # <etl> <site> <command name>
     parse_endpoint "$RUN_SPEC_B" || return 2
     RUN_HOST_B=$ENDPOINT_HOST RUN_PORT_B=$ENDPOINT_PORT RUN_CONTAINER_B=$ENDPOINT_CONTAINER name_b=$ENDPOINT_NAME
     RESULTS_DIR="$RESULTS_DIR/$name_a-vs-$name_b"
+    JOBS_ONLY_DIR=
+    if [ -n "$RUN_JOBS" ]; then
+        # Checked before the results directory is made, so a misspelt job leaves nothing behind
+        check_jobs_in_template "$etl" "$RUN_JOBS" || return 2
+        RESULTS_DIR="$RESULTS_DIR-jobs-${RUN_JOBS//,/+}"
+    fi
 
     if [ "$RUN_FRESH" = yes ] && [ -d "$RESULTS_DIR" ]; then
         mv "$RESULTS_DIR" "$RESULTS_DIR.old-$(date +%Y%m%d-%H%M%S)"
@@ -399,6 +460,10 @@ prepare_run() { # <etl> <site> <command name>
     fi
     mkdir -p "$RESULTS_DIR"
     [ -f "$RESULTS_DIR/run-date" ] || today_ymd > "$RESULTS_DIR/run-date"
+    if [ -n "$RUN_JOBS" ]; then
+        JOBS_ONLY_DIR="$RESULTS_DIR/jobs-only"
+        write_jobs_only "$etl" "$RUN_JOBS" "$JOBS_ONLY_DIR" || return 1
+    fi
 
     RUN_PASSWORD=
     if [ -n "$RUN_PASSWORD_FILE" ]; then
@@ -425,12 +490,12 @@ deadline_reached() { # <steps>...
 }
 
 # compare <etl> <site> --a=<host:port[:container]> --b=<host:port[:container]> [--user=U]
-#   [--password-file=F] [--stop-at=HH:MM] [--fresh]
+#   [--password-file=F] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]
 # Runs digest-a, digest-b and compared, recording each in $RESULTS_DIR/state, and skips the ones already
 # done. Before each step it checks --stop-at: when reached it prints what is left and returns 3.
 compare_command() {
     local etl=${1:-} site=${2:-}
-    [ -n "$etl" ] && [ -n "$site" ] || { echo "usage: compare-engines compare <etl> <site> --a=host:port[:container] --b=host:port[:container] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh]" >&2; return 2; }
+    [ -n "$etl" ] && [ -n "$site" ] || { echo "usage: compare-engines compare <etl> <site> --a=host:port[:container] --b=host:port[:container] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]" >&2; return 2; }
     shift 2
     parse_run_args compare "$@" || return 2
     local user=$RUN_USER
