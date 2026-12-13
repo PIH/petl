@@ -55,6 +55,10 @@ case "$*" in
         echo "INFO some other log line"
         echo "INFO  JobExecutionTask - Started job t1.yml"
         echo 'WARN  JobExecutionTask - Failed after 1s: For input string: "Jean"'
+        if [ -n "${STUB_STATEMENTS:-}" ]; then
+            printf 'INFO PETL-STATEMENT-DIGEST t1\t2\t%s\tupdate t set a = ?\n' "$([ "$port" = 3306 ] && echo 50 || echo 950)"
+            printf 'INFO PETL-STATEMENT-DIGEST t1\t1\t20\tcreate temporary table t\n'
+        fi
         printf 'INFO PETL-EXTRACT-DIGEST t1\tok\t10\tabc\tcols\t5\t100\t\n'
         printf 'INFO PETL-EXTRACT-DIGEST t2\tok\t%s\tabc\tcols\t5\t100\t\n' "$([ "$port" = 3306 ] && echo 7 || echo 8)"
         if [ -n "${STUB_NO_FINISH:-}" ]; then exit 1; fi
@@ -101,6 +105,23 @@ test_runs_steps_in_order() {
     assert_equals 2 "$(wc -l < "$RESULTS/digest-a.tsv")"
     assert_contains "$(cat "$RESULTS/compare.tsv")" "t2"
     assert_contains "$(grep '^docker run' "$STUB_LOG" | head -n 1)" "--network host"
+}
+
+test_statement_times_are_kept_per_side_and_compared() {
+    local T=$'\t'
+    fresh_home
+    local out
+    out=$(STUB_STATEMENTS=1 run)
+    assert_equals "t1${T}1${T}20${T}create temporary table t"$'\n'"t1${T}2${T}50${T}update t set a = ?" "$(cat "$RESULTS/digest-a-statements.tsv")"
+    assert_equals "t1${T}2${T}50${T}950${T}900${T}update t set a = ?"$'\n'"t1${T}1${T}20${T}20${T}0${T}create temporary table t" "$(cat "$RESULTS/statements-compare.tsv")"
+    assert_contains "$out" "statements-compare.tsv"
+}
+
+test_no_statement_lines_means_no_statements_compare() {
+    fresh_home
+    run > /dev/null
+    assert_equals "" "$(cat "$RESULTS/digest-a-statements.tsv")"
+    [ ! -e "$RESULTS/statements-compare.tsv" ] || fail "statements-compare.tsv written without statement lines"
 }
 
 test_resume_skips_done_steps() {

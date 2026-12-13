@@ -72,6 +72,58 @@ public class SqlExtractDigestJobTest extends BasePetlTest {
         return fields;
     }
 
+    /**
+     * @return the fields of each PETL-STATEMENT-DIGEST line logged so far, in order
+     */
+    private List<String[]> statementFields() {
+        List<String[]> lines = new ArrayList<>();
+        for (ILoggingEvent event : appender.list) {
+            if (event.getFormattedMessage().startsWith("PETL-STATEMENT-DIGEST")) {
+                String[] fields = event.getFormattedMessage().split("\t", -1);
+                Assert.assertEquals(5, fields.length);
+                lines.add(fields);
+            }
+        }
+        return lines;
+    }
+
+    @Test
+    public void testEachStatementIsTimedWithItsStartAndNoQuotedValues() throws Exception {
+        // slowContext.sql sleeps half a second before the query
+        executeJob("jobSlowContext.yml");
+        List<String[]> statements = statementFields();
+        Assert.assertEquals(2, statements.size());
+        Assert.assertEquals("slow-context", statements.get(0)[1]);
+        Assert.assertEquals("1", statements.get(0)[2]);
+        Assert.assertTrue("ms " + statements.get(0)[3], Long.parseLong(statements.get(0)[3]) >= 500);
+        Assert.assertEquals("do sleep(0.5)", statements.get(0)[4]);
+        Assert.assertEquals("2", statements.get(1)[2]);
+        Assert.assertTrue(Long.parseLong(statements.get(1)[3]) < 500);
+        Assert.assertEquals("select * from encounter_type", statements.get(1)[4]);
+
+        appender.list.clear();
+        executeJob("job.yml");
+        Assert.assertEquals("set @locale = ?", statementFields().get(0)[4]);
+    }
+
+    @Test
+    public void testFailingStatementGetsNoStatementLine() throws Exception {
+        executeJob("jobError.yml");
+        Assert.assertEquals("error", digestFields()[2]);
+        for (String[] fields : statementFields()) {
+            Assert.assertFalse(fields[4], fields[4].contains("nosuchcol"));
+        }
+    }
+
+    @Test
+    public void testSummariseCollapsesWhitespaceHidesQuotedStringsAndCuts() {
+        Assert.assertEquals("update t set a = ? where b = ? and c = ?",
+                SqlExtractDigestJob.summarise("update t\n\tset a = 'Jean''s'\n where b = \"x\\\"y\" and c = 'it\\'s'"));
+        Assert.assertEquals("select ?", SqlExtractDigestJob.summarise("select 'never closed\nJean"));
+        String longStatement = "select " + String.join(", ", Collections.nCopies(100, "column_name"));
+        Assert.assertEquals(SqlExtractDigestJob.STATEMENT_LENGTH, SqlExtractDigestJob.summarise(longStatement).length());
+    }
+
     @Test
     public void testDigestLogsRowsAndChecksum() throws Exception {
         executeJob("job.yml");

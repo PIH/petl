@@ -4,17 +4,52 @@
 # fields are ever printed (label, status, counts, checksums, timings, error), never data values.
 
 DIGEST_MARKER="PETL-EXTRACT-DIGEST"
+STATEMENT_MARKER="PETL-STATEMENT-DIGEST"
 
 # Reads a log on stdin and prints one tab-separated line per digest result, sorted by label, with the
 # log prefix and the marker removed. Sorting makes the later comparison independent of job order.
 # Fields: label status rows checksum columns_checksum ms_to_first_row ms_total error [ms_extract]
-extract_results() {
-    awk -v marker="$DIGEST_MARKER" '
+# Given a file, it also writes there the per-statement lines (a PETL from before them logs none):
+#   label number ms statement
+# sorted by label then number. The statement is the start of its SQL with quoted strings replaced by ?.
+extract_results() { # [statements file]
+    local statements=${1:-} unsorted=/dev/null tab
+    tab=$(printf '\t')
+    [ -z "$statements" ] || unsorted="$statements.unsorted"
+    awk -v marker="$DIGEST_MARKER" -v smarker="$STATEMENT_MARKER" -v statements="$unsorted" '
+        BEGIN { printf "" > statements }
         {
             i = index($0, marker)
-            if (i > 0) print substr($0, i + length(marker) + 1)
+            if (i > 0) { print substr($0, i + length(marker) + 1); next }
+            i = index($0, smarker)
+            if (i > 0) print substr($0, i + length(smarker) + 1) > statements
         }
-    ' | LC_ALL=C sort -t "$(printf '\t')" -k1,1
+    ' | LC_ALL=C sort -t "$tab" -k1,1
+    if [ -n "$statements" ]; then
+        LC_ALL=C sort -t "$tab" -k1,1 -k2,2n "$unsorted" > "$statements"
+        rm -f "$unsorted"
+    fi
+}
+
+# Joins two statement files made by extract_results, and prints one line per statement (label and
+# number) found in either, the biggest difference in time first:
+#   label number ms_a ms_b ms_b-ms_a statement
+# A statement missing on one side has an empty time there and counts as 0. The statement text is side
+# A's, or B's when A has none. Statements are matched by position, so both sides must run the same SQL.
+compare_statements() { # <statements a> <statements b>
+    local tab
+    tab=$(printf '\t')
+    awk -F '\t' -v OFS='\t' '
+        $1 == "a" { k = $2 SUBSEP $3; seen[k] = 1; a[k] = $4; text[k] = $5 }
+        $1 == "b" { k = $2 SUBSEP $3; seen[k] = 1; b[k] = $4; if (!(k in text)) text[k] = $5 }
+        END {
+            for (k in seen) {
+                split(k, p, SUBSEP)
+                d = b[k] - a[k]
+                print (d < 0 ? -d : d), p[1], p[2], a[k], b[k], d, text[k]
+            }
+        }
+    ' <(sed "s/^/a$tab/" "$1"; sed "s/^/b$tab/" "$2") | LC_ALL=C sort -t "$tab" -k1,1nr -k2,2 -k3,3n | cut -f 2-
 }
 
 # Compares two files made by extract_results, and prints one line per label found in either:

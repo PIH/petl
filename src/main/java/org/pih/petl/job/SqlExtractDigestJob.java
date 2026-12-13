@@ -16,6 +16,12 @@ import org.springframework.stereotype.Component;
  * the context statements before the query, which often do most of the work (temporary tables), and the query.  It
  * comes last so that readers of the earlier fields are unaffected.
  *
+ * Each statement of the extract (context statements and query) also gets a line, to find which statement makes a
+ * job slower on one engine than another:
+ * PETL-STATEMENT-DIGEST, label, number (from 1), ms, statement
+ * The statement is the start of its SQL, with whitespace collapsed and every quoted string replaced by ?, so no
+ * value from the SQL is logged.  It is logged after the statement runs; a failing statement gets no line.
+ *
  * A failing extract, connection check or conditional is logged as an error line and does not fail the job, so a
  * comparison run carries on.  A configuration error (no label, no datasource, no query) still throws.
  */
@@ -23,6 +29,8 @@ import org.springframework.stereotype.Component;
 public class SqlExtractDigestJob extends SqlExtractJob {
 
     private static final String MARKER = "PETL-EXTRACT-DIGEST";
+    private static final String STATEMENT_MARKER = "PETL-STATEMENT-DIGEST";
+    static final int STATEMENT_LENGTH = 120;
 
     @Override
     protected void run(ExtractContext ctx, String query) throws Exception {
@@ -35,6 +43,24 @@ public class SqlExtractDigestJob extends SqlExtractJob {
                     digest.getColumnsChecksum(), Long.toString(digest.getMillisToFirstRow()),
                     Long.toString(digest.getMillisTotal()), "", Long.toString(millisExtract));
         });
+    }
+
+    @Override
+    protected void onStatementTimed(ExtractContext ctx, int number, String sqlStatement, long millis) {
+        log.info(STATEMENT_MARKER + "\t" + getLabel(ctx) + "\t" + number + "\t" + millis + "\t" + summarise(sqlStatement));
+    }
+
+    /**
+     * The start of a statement, to recognise it by: whitespace (tabs and line breaks included) collapsed to single
+     * spaces, each quoted string (single or double quotes, an unclosed one to the end) replaced by ?, then cut to
+     * STATEMENT_LENGTH characters.
+     */
+    static String summarise(String sqlStatement) {
+        String s = sqlStatement.replaceAll("'(?:[^'\\\\]|\\\\.|'')*('|$)", "?")
+                .replaceAll("\"(?:[^\"\\\\]|\\\\.|\"\")*(\"|$)", "?")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return s.length() > STATEMENT_LENGTH ? s.substring(0, STATEMENT_LENGTH) : s;
     }
 
     @Override

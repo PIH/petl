@@ -111,6 +111,14 @@ public abstract class SqlExtractJob implements PetlJob {
     }
 
     /**
+     * Called after each statement of the extract has run, the query included (its time then covers reading the
+     * result set through the handler).  Not called for a statement that fails.  The default does nothing.
+     * @param number the statement's position in the extract, from 1
+     */
+    protected void onStatementTimed(ExtractContext ctx, int number, String sqlStatement, long millis) {
+    }
+
+    /**
      * @see PetlJob
      */
     @Override
@@ -181,9 +189,12 @@ public abstract class SqlExtractJob implements PetlJob {
                 log.trace("Parsed extract query into " + stmts.size() + " statements");
 
                 // Iterate over each statement, and execute.  The final statement is expected to select the data out.
+                int number = 0;
                 for (Iterator<String> sqlIterator = stmts.iterator(); sqlIterator.hasNext(); ) {
                     String sqlStatement = sqlIterator.next();
                     Statement statement = null;
+                    number++;
+                    long statementStartNanos = System.nanoTime();
                     try {
                         log.trace("Executing: " + sqlStatement);
                         StopWatch sw = new StopWatch();
@@ -224,6 +235,7 @@ public abstract class SqlExtractJob implements PetlJob {
                         }
                         sw.stop();
                         log.trace("Statement executed in: " + sw);
+                        onStatementTimed(ctx, number, sqlStatement, (System.nanoTime() - statementStartNanos) / 1_000_000);
                     } finally {
                         DbUtils.closeQuietly(statement);
                     }

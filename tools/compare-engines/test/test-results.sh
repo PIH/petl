@@ -24,6 +24,31 @@ test_extract_keeps_only_marker_lines() {
     assert_equals "alpha${T}error${T}${T}${T}${T}${T}3${T}boom"$'\n'"zeta${T}ok${T}5${T}aa${T}bb${T}1${T}2${T}" "$out"
 }
 
+test_extract_writes_statement_lines_sorted_to_the_given_file() {
+    local P="2026-12-13 10:00:00 INFO  org.pih.petl.job.SqlExtractDigestJob - "
+    printf '%s\n' \
+        "${P}PETL-STATEMENT-DIGEST${T}zeta${T}2${T}40${T}select * from t" \
+        "${P}PETL-STATEMENT-DIGEST${T}zeta${T}10${T}5${T}drop table t" \
+        "${P}PETL-STATEMENT-DIGEST${T}zeta${T}1${T}900${T}create temporary table t (id int)" \
+        "${P}PETL-STATEMENT-DIGEST${T}alpha${T}1${T}3${T}select 1" \
+        "${P}PETL-EXTRACT-DIGEST${T}zeta${T}ok${T}5${T}aa${T}bb${T}1${T}2${T}${T}945" > "$WORK/log"
+    local out
+    out=$(extract_results "$WORK/statements" < "$WORK/log")
+    assert_equals "zeta${T}ok${T}5${T}aa${T}bb${T}1${T}2${T}${T}945" "$out"
+    assert_equals "alpha${T}1${T}3${T}select 1"$'\n'"zeta${T}1${T}900${T}create temporary table t (id int)"$'\n'"zeta${T}2${T}40${T}select * from t"$'\n'"zeta${T}10${T}5${T}drop table t" "$(cat "$WORK/statements")"
+    [ ! -e "$WORK/statements.unsorted" ] || fail "statements.unsorted left behind"
+    # without a file, statement lines are dropped
+    assert_equals "zeta${T}ok${T}5${T}aa${T}bb${T}1${T}2${T}${T}945" "$(extract_results < "$WORK/log")"
+}
+
+test_compare_statements_puts_the_biggest_difference_first() {
+    printf '%s\n' "j${T}1${T}100${T}create t" "j${T}2${T}50${T}update t" "j${T}3${T}7${T}select" "k${T}1${T}5${T}only in a" > "$WORK/sa"
+    printf '%s\n' "j${T}1${T}90${T}create t" "j${T}2${T}950${T}update t" "j${T}3${T}7${T}select" "k${T}2${T}30${T}only in b" > "$WORK/sb"
+    local out
+    out=$(compare_statements "$WORK/sa" "$WORK/sb")
+    assert_equals "j${T}2${T}50${T}950${T}900${T}update t"$'\n'"k${T}2${T}${T}30${T}30${T}only in b"$'\n'"j${T}1${T}100${T}90${T}-10${T}create t"$'\n'"k${T}1${T}5${T}${T}-5${T}only in a"$'\n'"j${T}3${T}7${T}7${T}0${T}select" "$out"
+}
+
 test_same() {
     digest j ok 10 c1 k1 5 100 > "$WORK/a"; digest j ok 10 c1 k1 6 110 > "$WORK/b"
     local out; out=$(compare_results "$WORK/a" "$WORK/b")

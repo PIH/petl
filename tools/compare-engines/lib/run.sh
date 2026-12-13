@@ -184,8 +184,8 @@ digest_dates() {
         | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//'
 }
 
-# Runs one side's digest job and writes its result lines to $RESULTS_DIR/<step>.tsv, and PETL's cleaned
-# job status lines to <step>-jobs.log. Earlier files of the step (left by an interrupted run) are moved
+# Runs one side's digest job and writes its result lines to $RESULTS_DIR/<step>.tsv, each extract
+# statement's time to <step>-statements.tsv, and PETL's cleaned job status lines to <step>-jobs.log. Earlier files of the step (left by an interrupted run) are moved
 # aside. PETL's log goes only through scan_petl_output and extract_results. The step counts as done only
 # if the entrypoint printed its success line: PETL exits nonzero, or the line is missing, when Java ran
 # out of memory, the server stopped or the run was killed. Then both files are kept as .partial-<time>
@@ -240,10 +240,12 @@ YML
 run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <user> <password> <container>
     local step=$1 image=$2 host=$3 port=$4 user=$5 password=$6 container=$7
     local tsv="$RESULTS_DIR/$step.tsv" log="$RESULTS_DIR/$step-jobs.log" finished="$RESULTS_DIR/$step.finished" rc=0 now started_on
+    local statements="$RESULTS_DIR/$step-statements.tsv"
     local socket=()
     now=$(date +%Y%m%d-%H%M%S)
     [ ! -f "$tsv" ] || mv "$tsv" "$tsv.partial-$now"
     [ ! -f "$log" ] || mv "$log" "$log.partial-$now"
+    [ ! -f "$statements" ] || mv "$statements" "$statements.partial-$now"
     rm -f "$finished"
     DS_CONFIG=$(mktemp)
     DS_TSV_TMP="$tsv.tmp"
@@ -264,7 +266,7 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
     "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host -e "TZ=$(petl_timezone)" "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
         "${jobs_only[@]}" "$image" "$job" 2>&1 \
         | scan_petl_output "$finished" "$log.tmp" \
-        | extract_results > "$tsv.tmp" || rc=$?
+        | extract_results "$statements.tmp" > "$tsv.tmp" || rc=$?
     rm -f "$DS_CONFIG"
     DS_CONFIG=
     # a step cut off by the deadline leaves its containers running (timeout only signals docker); stop them
@@ -276,6 +278,7 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
     if [ ! -f "$finished" ]; then
         mv "$tsv.tmp" "$tsv.partial-$now"
         mv "$log.tmp" "$log.partial-$now"
+        mv "$statements.tmp" "$statements.partial-$now" 2> /dev/null || true
         DS_TSV_TMP=
         if past_deadline; then
             report_deadline_stop "$step" "$tsv.partial-$now"
@@ -289,6 +292,7 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
     rm -f "$finished"
     mv "$tsv.tmp" "$tsv"
     mv "$log.tmp" "$log"
+    mv "$statements.tmp" "$statements"
     echo "$started_on $(petl_date)" > "$RESULTS_DIR/$step.dates"
     DS_TSV_TMP=
     if [ "$rc" -ne 0 ]; then
@@ -523,6 +527,12 @@ compare_command() {
                 # The step is recorded only after the summary is written, so a failed query can be redone
                 write_summary "$host_a" "$port_a" "$container_a" "$host_b" "$port_b" "$container_b" \
                     "$user" "$password" "$((SECONDS - started))" || return 1
+                # A PETL from before per-statement lines leaves both files empty, and gets no statements-compare.tsv
+                if [ -s "$RESULTS_DIR/digest-a-statements.tsv" ] && [ -s "$RESULTS_DIR/digest-b-statements.tsv" ]; then
+                    compare_statements "$RESULTS_DIR/digest-a-statements.tsv" "$RESULTS_DIR/digest-b-statements.tsv" \
+                        > "$RESULTS_DIR/statements-compare.tsv"
+                    echo "Statement times, biggest difference first: $RESULTS_DIR/statements-compare.tsv"
+                fi
                 if [ "$rc" -eq 1 ]; then
                     echo "Differences found: see $RESULTS_DIR/compare.tsv and summary.txt"
                 else

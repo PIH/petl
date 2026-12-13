@@ -63,7 +63,13 @@ beside the tool):
 - `digest-a-jobs.log`, `digest-b-jobs.log`: PETL's job status lines for the side, cleaned like the
   `full` jobs log below. If a step does not finish, the last ten of them are printed, and the log is kept as
   `.partial-<time>` beside the partial TSV.
+- `digest-a-statements.tsv`, `digest-b-statements.tsv`: each extract statement's time, one line per
+  statement: job, statement number (from 1), ms, and the start of the statement with quoted strings replaced
+  by `?`. Empty from a PETL older than these lines.
 - `compare.tsv`: one line per job, side by side.
+- `statements-compare.tsv`: the statements of both sides joined by job and number, biggest difference in
+  time first: job, number, ms on A, ms on B, B minus A, statement. To find which statement makes a job
+  slower on one engine, rerun just that job (`--jobs`) and read the top of this file.
 - `summary.txt`: counts per status, commits, image tags, server versions, server variables that
   differ, the dates the digests ran on, the host's size and the seconds each step took.
 - `digest-a.dates`, `digest-b.dates`: the date each digest started and finished.
