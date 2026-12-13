@@ -10,7 +10,11 @@ import org.springframework.stereotype.Component;
  *
  * Fields are separated by tabs, with an empty field where nothing applies:
  * PETL-EXTRACT-DIGEST, label, status (ok, skipped or error), rows, checksum, columns_checksum, ms_to_first_row,
- * ms_total, error
+ * ms_total, error, ms_extract
+ *
+ * ms_to_first_row and ms_total time the extract's query (its last statement) only.  ms_extract times the whole extract:
+ * the context statements before the query, which often do most of the work (temporary tables), and the query.  It
+ * comes last so that readers of the earlier fields are unaffected.
  *
  * A failing extract, connection check or conditional is logged as an error line and does not fail the job, so a
  * comparison run carries on.  A configuration error (no label, no datasource, no query) still throws.
@@ -23,17 +27,19 @@ public class SqlExtractDigestJob extends SqlExtractJob {
     @Override
     protected void run(ExtractContext ctx, String query) throws Exception {
         String label = getLabel(ctx);
+        long extractStartNanos = System.nanoTime();
         extract(ctx, query, null, (rs, queryStartNanos) -> {
             ResultSetDigest digest = ResultSetDigest.of(rs, queryStartNanos);
+            long millisExtract = (System.nanoTime() - extractStartNanos) / 1_000_000;
             logLine(label, "ok", Long.toString(digest.getRows()), digest.getChecksum(),
                     digest.getColumnsChecksum(), Long.toString(digest.getMillisToFirstRow()),
-                    Long.toString(digest.getMillisTotal()), "");
+                    Long.toString(digest.getMillisTotal()), "", Long.toString(millisExtract));
         });
     }
 
     @Override
     protected void onSkipped(ExtractContext ctx) {
-        logLine(getLabel(ctx), "skipped", "", "", "", "", "", "");
+        logLine(getLabel(ctx), "skipped", "", "", "", "", "", "", "");
     }
 
     /**
@@ -47,7 +53,7 @@ public class SqlExtractDigestJob extends SqlExtractJob {
         if (!isConfigured(ctx)) {
             throw e;
         }
-        logLine(getLabel(ctx), "error", "", "", "", "", "", sanitise(e));
+        logLine(getLabel(ctx), "error", "", "", "", "", "", sanitise(e), "");
     }
 
     /**

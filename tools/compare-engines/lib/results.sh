@@ -7,7 +7,7 @@ DIGEST_MARKER="PETL-EXTRACT-DIGEST"
 
 # Reads a log on stdin and prints one tab-separated line per digest result, sorted by label, with the
 # log prefix and the marker removed. Sorting makes the later comparison independent of job order.
-# Fields: label status rows checksum columns_checksum ms_to_first_row ms_total error
+# Fields: label status rows checksum columns_checksum ms_to_first_row ms_total error [ms_extract]
 extract_results() {
     awk -v marker="$DIGEST_MARKER" '
         {
@@ -19,9 +19,11 @@ extract_results() {
 
 # Compares two files made by extract_results, and prints one line per label found in either:
 #   label rows_a rows_b checksum_a checksum_b ms_a ms_b status
-# ms is the job's total time. A job is "slower" when B takes more than --slow-factor times A and at
-# least --slow-min-ms; "faster" is the reverse. The status ",columns-differ" is appended when only the
-# columns checksum differs. Returns 1 if any job is only-*, error:* or differs, so a caller can stop.
+# ms is the job's time: ms_extract, the whole extract (the context statements that build its temporary
+# tables, then its query), or, from a PETL that doesn't log ms_extract, ms_total, its query only. A job
+# is "slower" when B takes more than --slow-factor times A and at least --slow-min-ms; "faster" is the
+# reverse. The status ",columns-differ" is appended when only the columns checksum differs. Returns 1 if
+# any job is only-*, error:* or differs, so a caller can stop.
 compare_results() {
     local file_a=$1 file_b=$2
     shift 2
@@ -38,8 +40,8 @@ compare_results() {
     tab=$(printf '\t')
     report=$(awk -F '\t' -v OFS='\t' -v factor="$factor" -v min_ms="$min_ms" '
         # Each input line starts with its side (a or b), so an empty file A cannot be mistaken for B.
-        $1 == "a" { l = $2; seen[l] = 1; in_a[l] = 1; st_a[l] = $3; rows_a[l] = $4; sum_a[l] = $5; col_a[l] = $6; ms_a[l] = $8 }
-        $1 == "b" { l = $2; seen[l] = 1; in_b[l] = 1; st_b[l] = $3; rows_b[l] = $4; sum_b[l] = $5; col_b[l] = $6; ms_b[l] = $8 }
+        $1 == "a" { l = $2; seen[l] = 1; in_a[l] = 1; st_a[l] = $3; rows_a[l] = $4; sum_a[l] = $5; col_a[l] = $6; ms_a[l] = ($10 != "" ? $10 : $8) }
+        $1 == "b" { l = $2; seen[l] = 1; in_b[l] = 1; st_b[l] = $3; rows_b[l] = $4; sum_b[l] = $5; col_b[l] = $6; ms_b[l] = ($10 != "" ? $10 : $8) }
         END {
             for (l in seen) {
                 status = "same"

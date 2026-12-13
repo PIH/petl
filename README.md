@@ -402,7 +402,7 @@ Configuration of incremental loading is tricky and likely will require significa
 
 Runs the `extract` section of an import (datasource, context, query, conditional), but does not load anything, so no `load` section is needed.  Instead it logs one INFO line, on the logger `org.pih.petl.job.SqlExtractDigestJob`, that digests the result set.  This lets the same extract be compared between runs, eg. against two database engines.  `label` is required.
 
-The line's fields are separated by tabs, with an empty field where nothing applies: `PETL-EXTRACT-DIGEST`, `label`, `status` (`ok`, `skipped` or `error`), `rows`, `checksum`, `columns_checksum`, `ms_to_first_row`, `ms_total`, `error`.  The checksums do not depend on row order.  A failing extract logs an `error` line (the first line of the message, cut at its first single quote, then `?`) and does not fail the job.  No data values are logged.
+The line's fields are separated by tabs, with an empty field where nothing applies: `PETL-EXTRACT-DIGEST`, `label`, `status` (`ok`, `skipped` or `error`), `rows`, `checksum`, `columns_checksum`, `ms_to_first_row`, `ms_total`, `error`, `ms_extract`.  `ms_to_first_row` and `ms_total` time the query only; `ms_extract` times the whole extract, including the context statements that run before the query (it is last, so readers of the earlier fields are unaffected).  The checksums do not depend on row order.  A failing extract logs an `error` line (the first line of the message, cut at its first single quote, then `?`) and does not fail the job.  No data values are logged.
 
 ### pentaho-job
 

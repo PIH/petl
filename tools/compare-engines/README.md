@@ -117,7 +117,7 @@ Each line of `compare.tsv` has a status:
 | --- | --- |
 | `same` | Same row count and checksum on both sides, and similar time. |
 | `differs` | The row count or the checksum is different. Needs a look. |
-| `slower` | Same data, but B took more than twice as long as A (and at least a second). |
+| `slower` | Same data, but B took more than twice as long as A (and at least a second). The time is the whole extract: the context statements that build its temporary tables, then its query (`ms_a` and `ms_b`, in milliseconds). Results from a PETL older than that field use the query's time only. |
 | `faster` | The reverse of `slower`. |
 | `only-a`, `only-b` | The job ran on one side only. |
 | `error:a`, `error:b`, `error:both` | The job failed on that side. |

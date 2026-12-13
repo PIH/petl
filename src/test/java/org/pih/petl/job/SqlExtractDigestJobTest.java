@@ -68,7 +68,7 @@ public class SqlExtractDigestJobTest extends BasePetlTest {
         }
         Assert.assertEquals(1, lines.size());
         String[] fields = lines.get(0).split("\t", -1);
-        Assert.assertEquals(9, fields.length);
+        Assert.assertEquals(10, fields.length);
         return fields;
     }
 
@@ -82,6 +82,7 @@ public class SqlExtractDigestJobTest extends BasePetlTest {
         Assert.assertTrue(first[4].matches("[0-9a-f]{16}"));
         Assert.assertTrue(first[5].matches("[0-9a-f]{16}"));
         Assert.assertEquals("", first[8]);
+        Assert.assertTrue(first[9].matches("[0-9]+"));
 
         appender.list.clear();
         executeJob("job.yml");
@@ -94,12 +95,25 @@ public class SqlExtractDigestJobTest extends BasePetlTest {
     }
 
     @Test
+    public void testExtractTimeCountsTheContextStatementsAndQueryTimeDoesNot() throws Exception {
+        // slowContext.sql sleeps half a second before the query
+        executeJob("jobSlowContext.yml");
+        String[] fields = digestFields();
+        Assert.assertEquals("ok", fields[2]);
+        long msTotal = Long.parseLong(fields[6]);
+        long msExtract = Long.parseLong(fields[9]);
+        Assert.assertTrue("ms_extract " + msExtract, msExtract >= 500);
+        Assert.assertTrue("ms_total " + msTotal, msTotal < 500);
+    }
+
+    @Test
     public void testConditionalFalseLogsSkipped() throws Exception {
         executeJob("jobConditionalFalse.yml");
         String[] fields = digestFields();
         Assert.assertEquals("encounter-types", fields[1]);
         Assert.assertEquals("skipped", fields[2]);
         Assert.assertEquals("", fields[3]);
+        Assert.assertEquals("", fields[9]);
     }
 
     @Test

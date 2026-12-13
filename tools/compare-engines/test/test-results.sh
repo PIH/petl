@@ -61,6 +61,15 @@ test_slower_needs_factor_and_minimum() {
     assert_contains "$(compare_results "$WORK/a" "$WORK/b" --slow-min-ms=500 --slow-factor=10)" "${T}same"
 }
 
+test_slower_uses_the_whole_extract_time_when_logged() {
+    # the query takes the same time on both; B's context statements (temporary tables) take longer
+    printf 'j\tok\t1\tc\tk\t1\t100\t\t600\n' > "$WORK/a"; printf 'j\tok\t1\tc\tk\t1\t100\t\t1500\n' > "$WORK/b"
+    assert_equals "j${T}1${T}1${T}c${T}c${T}600${T}1500${T}slower" "$(compare_results "$WORK/a" "$WORK/b")"
+    # from a PETL that doesn't log it, the query's time is used
+    digest j ok 1 c k 1 600 > "$WORK/a"
+    assert_contains "$(compare_results "$WORK/a" "$WORK/b")" "${T}600${T}1500${T}slower"
+}
+
 test_skipped_on_both_is_same() {
     digest j skipped "" "" "" "" "" > "$WORK/a"; cp "$WORK/a" "$WORK/b"
     assert_contains "$(compare_results "$WORK/a" "$WORK/b")" "${T}same"
