@@ -136,7 +136,10 @@ Each line of `compare.tsv` has a status:
 | `error:a`, `error:b`, `error:both` | The job failed on that side. |
 | `,columns-differ` after a status | Only the checksum over the column list differs. For `full`, it means the column's data type changed. |
 
-For `full`, there are no timings, so `slower` and `faster` never appear.
+For `full`, there are no timings, so `slower` and `faster` never appear, and neither do the `error:`
+statuses: a job that fails stops the step (PETL retries it first, then ends without its success line),
+so `full` gives no comparison until every job of the site loads on both sides. Run `compare` first: its
+`error:` lines show which job fails, and on which side.
 
 `same`, `slower` and `faster` pass. `error` on B only is a compatibility problem to fix in the ETL's
 SQL or in PETL. A `differs` is checked for nondeterminism first: some queries pick one row out of
