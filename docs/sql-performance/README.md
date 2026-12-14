@@ -11,7 +11,6 @@ to 8.4, and is kept up to date as we learn more.
 | Writing or changing ETL SQL (person or agent) | [sql-patterns.md](sql-patterns.md): the rules, with an index at the top |
 | Choosing a MySQL version, or configuring a server | [engine-comparison-mysql-5.6-vs-8.4.md](engine-comparison-mysql-5.6-vs-8.4.md) |
 | Testing another engine (a newer MySQL, MariaDB, ...) | [evaluating-an-engine.md](evaluating-an-engine.md) |
-| Looking for the numbers behind a claim | [results/](results/) (being added) |
 
 ## For agents working in an ETL repo
 
@@ -25,7 +24,8 @@ against each rule's "How to find it". When a change follows or fixes a rule, cit
   the same change as the fix that taught it, where you can.
 - IDs are never renumbered or reused. A rule that turns out to be wrong stays, marked "withdrawn",
   with the reason.
-- A new comparison run goes in its own folder under `results/`. Older runs stay, as history.
+- A new comparison run adds a row to its comparison's results table. The run's own files (per job and
+  per statement) are kept internally, not here: they come from real site databases.
 
 ## If this folder moves
 
