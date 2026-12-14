@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # compare-engines: runs an ETL's extracts on two MySQL servers and compares the digests. See the README.
-#   compare-engines setup <etl> [--petl-ref=UHM-3175] [--etl-ref=main]
+#   compare-engines setup <etl> [--petl-ref=master] [--etl-ref=main]
 #   compare-engines compare <etl> <site> --a=host:port[:container] --b=host:port[:container]
 #       [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]
 #   compare-engines full <etl> <site> --a=... --b=...   (same options as compare, but not --jobs)

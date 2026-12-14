@@ -531,4 +531,18 @@ test_a_finished_step_stops_nothing() {
     assert_not_contains "$(cat "$STUB_LOG")" "docker rm -f"
 }
 
+
+test_setup_checks_out_petl_master_by_default() {
+    local refs
+    # Only the checkouts are of interest: the image builds are stubbed out in a subshell.
+    refs=$(
+        checkout_ref() { echo "$3"; }
+        build_petl_image() { PETL_BASE_IMAGE=p; }
+        build_etl_images() { FULL_IMAGE=f DIGEST_IMAGE=d; }
+        setup_command zl-etl 2> /dev/null | grep -v '^Images:'
+    )
+    assert_equals "master
+main" "$refs"
+}
+
 run_tests

@@ -30,7 +30,7 @@ pushed.
 ## Setup
 
 ```
-compare-engines setup zl-etl [--petl-ref=UHM-3175] [--etl-ref=main]
+compare-engines setup zl-etl [--petl-ref=master] [--etl-ref=main]
 ```
 
 Checks out PETL and the ETL under `work/src/`, builds the images and writes their tags to

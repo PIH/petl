@@ -30,10 +30,10 @@ checkout_ref() { # <url> <dir> <ref>
     git -C "$dir" checkout --detach "$target"
 }
 
-# setup <etl> [--petl-ref=UHM-3175] [--etl-ref=main]: checks out src/petl and src/<etl>, builds the
+# setup <etl> [--petl-ref=master] [--etl-ref=main]: checks out src/petl and src/<etl>, builds the
 # images and records their tags in images-<etl>.env, where compare and full find them.
 setup_command() {
-    local etl=${1:-} petl_ref=UHM-3175 etl_ref=main arg home="${COMPARE_ENGINES_HOME:-./work}"
+    local etl=${1:-} petl_ref=master etl_ref=main arg home="${COMPARE_ENGINES_HOME:-./work}"
     [ -n "$etl" ] || { echo "usage: compare-engines setup <etl> [--petl-ref=REF] [--etl-ref=REF]" >&2; return 2; }
     shift
     for arg in "$@"; do
