@@ -1,0 +1,11 @@
+# The image's application.yml for an ETL version that has no application-docker.yml of its own (releases
+# from before it was added). Every run mounts its own config/application.yml with the datasources.
+petl:
+  homeDir: "/home/petl"
+  datasourceDir: "${petl.homeDir}/configurations/datasources"
+  jobDir: "${petl.homeDir}/configurations/jobs"
+
+logging:
+  level:
+    root: "WARN"
+    org.pih: "INFO"
