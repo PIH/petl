@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# compare-engines: runs an ETL's extracts on two MySQL servers and compares the digests. See the README.
-#   compare-engines setup <etl> [--petl-ref=master] [--etl-ref=main]
+# compare-engines: runs an ETL's extracts on MySQL servers and compares the digests. See the README.
+#   compare-engines build <etl> [--etl-ref=<default_ref>] [--petl-ref=master]
+#   compare-engines digest <etl> <site> --server=host:port[:container] [--etl-ref=REF] [--petl-ref=REF]
+#       [--label=L] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]
+#   compare-engines diff <etl> <site> <label a> <label b> [--allow-different-data]
 #   compare-engines compare <etl> <site> --a=host:port[:container] --b=host:port[:container]
-#       [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]
-#   compare-engines full <etl> <site> --a=... --b=...   (same options as compare, but not --jobs)
+#       [--label-a=L] [--label-b=L] and digest's other options   (a digest on each, then their diff)
+#   compare-engines full <etl> <site> --a=... --b=...   (compare's options, but not --jobs or the labels)
 set -euo pipefail
 
 TOOL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -23,8 +26,11 @@ export COMPARE_ENGINES_HOME="${COMPARE_ENGINES_HOME:-$TOOL_DIR/work}"
 command=${1:-}
 [ $# -eq 0 ] || shift
 case "$command" in
+    build) build_command "$@" ;;
     setup) setup_command "$@" ;;
+    digest) digest_command "$@" ;;
+    diff) diff_command "$@" ;;
     compare) compare_command "$@" ;;
     full) full_command "$@" ;;
-    *) echo "usage: compare-engines setup|compare|full ..." >&2; exit 2 ;;
+    *) echo "usage: compare-engines build|digest|diff|compare|full ..." >&2; exit 2 ;;
 esac
