@@ -179,7 +179,9 @@ test_a_digest_finished_today_is_not_redone() {
     out=$(run)
     assert_equals 2 "$(digest_runs)"
     assert_contains "$out" "Already digested today as main-mysql8.0"
-    assert_contains "$out" "No differences"
+    assert_contains "$out" "Already digested today as main-mysql8.4"
+    # the stub's servers give job t2 different row counts
+    assert_contains "$out" "Differences found"
 }
 
 test_compare_refuses_two_sides_with_one_label() {
