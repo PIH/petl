@@ -10,23 +10,28 @@ Two kinds of rule:
   give different results on another engine, another version, or after the table statistics change.
 - **Speed:** SQL that one engine runs far more slowly than it needs to.
 
+Two terms used below: a **derived table** is a `SELECT` used in place of a table, in brackets with an
+alias (`join (select …) x`). A **correlated subquery** is a `SELECT` inside another statement that refers
+to the outer row (`where i.patient_id = p.patient_id`), so it runs once for each outer row.
+
 ## Index
 
-The patterns are `grep -niE` patterns to run over the SQL. A hit is a place to look, not proof of a
-problem.
+Each rule's "How to find it" gives a `grep -rniE` pattern to run over the SQL, where one exists. A hit
+is a place to look, not proof of a problem.
 
 | ID | Kind | Rule | Pattern |
 |----|------|------|---------|
-| [P1](#p1-number-rows-in-a-stated-order) | Same answer | `INSERT … SELECT` into a table with an auto-increment id: give the SELECT an `ORDER BY` | `auto_increment`, then check the inserts into that table |
-| [P2](#p2-order-every-group_concat-and-break-limit-1-ties) | Same answer | Give every `GROUP_CONCAT` an `ORDER BY`; end a `LIMIT 1` pick's `ORDER BY` with the row id | `group_concat\(`, `limit 1` |
-| [P3](#p3-dont-pick-a-row-with-an-ordered-derived-table) | Same answer | Don't pick "the first row per group" with `ORDER BY` inside a derived table | none: review by eye |
-| [P4](#p4-no-subquery-in-a-join-condition) | Speed | No subquery in a join condition: find each row's match into an indexed temporary table first | `(on\|and) [a-z_.]+ *= *\(select` |
-| [P5](#p5-join-to-a-grouped-derived-table-instead-of-in-select-max) | Speed | `col IN (SELECT max(…) … GROUP BY …)`: join to a derived table instead | `in *\( *select +(max\|min)\(` |
-| [P6](#p6-group-once-instead-of-looking-up-per-row) | Speed | Group once instead of looking something up for each row | `set [a-z_.]+ *= *\(select` |
-| [P7](#p7-concepts-in-variables-not-function-calls-in-an-in-list) | Speed | Put lookups in variables, not function calls in an `IN (…)` list | `in *\( *[a-z_]+\(` |
-| [P8](#p8-declare-lookup-functions-deterministic) | Speed | Declare lookup functions `DETERMINISTIC` | `create function` |
-| [P9](#p9-index-a-temporary-table-on-the-columns-updates-join-on) | Speed | Index a temporary table on the columns that `UPDATE … JOIN` statements join on | `create temporary table`, then its `update … join` |
-| [P10](#p10-make-an-update-with-a-join-match-one-row) | Same answer | An `UPDATE … JOIN` should match at most one row per target row | none: review by eye |
+| [P1](#p1-number-rows-in-a-stated-order) | Same answer | `INSERT … SELECT` into a table with an auto-increment id: give the SELECT an `ORDER BY` | yes |
+| [P2](#p2-order-every-group_concat-and-break-limit-1-ties) | Same answer | Give every `GROUP_CONCAT` an `ORDER BY`; end a `LIMIT 1` pick's `ORDER BY` with the row id | yes |
+| [P3](#p3-dont-pick-a-row-with-an-ordered-derived-table) | Same answer | Don't pick "the first row per group" with `ORDER BY` inside a derived table | by eye |
+| [P4](#p4-no-subquery-in-a-join-condition) | Speed | No subquery in a join condition: find each row's match into an indexed temporary table first | yes |
+| [P5](#p5-join-to-a-grouped-derived-table-instead-of-in-select-max) | Speed | `col IN (SELECT max(…) … GROUP BY …)`: join to a derived table instead | yes |
+| [P6](#p6-group-once-instead-of-looking-up-per-row) | Speed | Group once instead of looking something up for each row | yes |
+| [P7](#p7-concepts-in-variables-not-function-calls-in-an-in-list) | Speed | Put lookups in variables, not function calls in an `IN (…)` list | yes |
+| [P8](#p8-declare-lookup-functions-deterministic) | Speed | Declare lookup functions `DETERMINISTIC` | yes |
+| [P9](#p9-index-a-temporary-table-on-the-columns-updates-join-on) | Speed | Index a temporary table on the columns that `UPDATE … JOIN` statements join on | by eye |
+| [P10](#p10-make-an-update-with-a-join-match-one-row) | Same answer | An `UPDATE … JOIN` should match at most one row per target row | by eye |
+| [P11](#p11-number-rows-without-session-variables) | Same answer | Number rows within a group by counting earlier rows, not with `@var := …` in a SELECT | yes |
 
 The SQL in the examples is shortened from the real fixes; each rule's evidence line links them.
 
@@ -56,8 +61,9 @@ order by pp.patient_program_id, ps.patient_state_id;
 choose different plans for the same query, so the same row gets a different id. Any later step that
 uses the id (a "first" or "latest" row, a join on it) then gives different results.
 
-**Measured effect:** a different result, not a different time. `mch_status`, `tb_lab_results`,
-`data_warnings` and `hiv_patient` gave different ids on the two engines, and the same ids after the fix.
+**Measured effect:** a different result, not a different time. `mch_status` and `tb_lab_results` gave
+different results on the two engines, and the same after the fix. `data_warnings` and `hiv_patient` were
+fixed the same way before any difference showed.
 
 **How to find it:** `grep -niE 'auto_increment'` for tables with generated ids, then check that every
 `INSERT … SELECT` into each of them has an `ORDER BY`.
@@ -90,7 +96,8 @@ whichever tied row comes first. Both depend on the plan, which differs between e
 which address, name or identifier a patient gets when two have the same date.
 
 **How to find it:** `grep -niE 'group_concat\('` and check each has `order by` inside it.
-`grep -niE 'limit 1'` and check that each `ORDER BY` before it ends with a unique column.
+`grep -niE 'limit 1'` (many hits) and check that each has an `ORDER BY` that ends with a unique column: a
+`LIMIT 1` with no `ORDER BY` at all is the same problem.
 
 **Evidence:** pihemr [#817](https://github.com/PIH/pihemr/pull/817)
 ([1ad9f36](https://github.com/PIH/pihemr/commit/1ad9f36503b32085a7a522ba179c7290c6dc9901)); zl-etl
@@ -168,7 +175,9 @@ per patient.
 **Measured effect:** on a synthetic test, 56 s → 0.05 s on 5.6 and 43 s → 0.03 s on 8.4, with the same
 results. On real data `hiv_patient` spent over 40 minutes on one such statement on 5.6.
 
-**How to find it:** `grep -niE '(on|and) [a-z_.]+ *= *\(select'`
+**How to find it:** `grep -rniE '(on|and) [a-z_.]+ *= *(\(select|$)'`. The subquery often starts on the next
+line, hence the `$`; expect many hits, most of them harmless. A subquery that doesn't refer to the outer
+rows (a lookup by uuid) is fine.
 
 **Evidence:** zl-etl
 [909b5b8](https://github.com/PIH/zl-etl/commit/909b5b807fdd7f07083bd0958bd6c15bcc851a9d).
@@ -192,8 +201,9 @@ inner join (select max(encounter_id) as encounter_id from encounter
             group by patient_id) latest on latest.encounter_id = o.encounter_id
 ```
 
-**Why:** MySQL can't turn an `IN` subquery that has `GROUP BY` into a join. 8.4 ran it as a dependent
-subquery, grouping all the encounters again for each `obs` row. The derived table is grouped once.
+**Why:** MySQL can't turn an `IN` subquery that has `GROUP BY` into a semijoin, its fastest strategy
+for `IN`. 8.4 chose to run it as a dependent subquery, grouping all the encounters again for each `obs`
+row. The derived table is grouped once, on every engine.
 
 **Measured effect:** `mch_pregnancy`: 516 s on 8.4 for that statement; seconds after the fix.
 
@@ -206,9 +216,10 @@ line, so also check each `in (` at the end of a line.
 ## P6: Group once instead of looking up per row
 
 **Rule:** When every row of a temporary table needs a value from a big table (`encounter`, `obs`), get
-all the values in one grouped pass and join to it. Don't run a subquery or a lookup function for each
-row. If several steps need the same slice of a big table, copy that slice once into an indexed
-temporary table.
+all the values in one grouped pass and join to it, rather than running a subquery or a lookup function
+into the big table for each row. If several steps need the same slice of a big table, copy that slice
+once into an indexed temporary table. A per-row lookup into a small, indexed temporary table (as in P4's
+"After") is fine.
 
 ```sql
 -- Before: a subquery per patient
@@ -217,7 +228,8 @@ set patient_registration_date =
     (select min(date(encounter_datetime)) from encounter e
      where e.patient_id = t.patient_id and e.voided = 0 and e.encounter_type = @regEncId);
 
--- After: one grouped pass
+-- After: one grouped pass. Unlike the subquery, the join leaves patients with no match unchanged
+-- rather than setting them to NULL: initialise the column first if that matters.
 update temp_patient t
 inner join (select patient_id, min(encounter_datetime) as first_datetime
             from encounter
@@ -242,9 +254,11 @@ read that misses the buffer pool goes to disk
 - last pickup: 40.1 s / 165.2 s → 5.8 s / 7.0 s;
 - weight: 144 s / 56 s → 26 s / 22 s;
 - height: 64 s / 28 s → 9 s / 6 s;
-- the whole job: 1083 s / 937 s → 754 s / 335 s, with the same result.
+- the whole job: 1083 s / 937 s → 754 s / 469 s from these fixes, with the same result. On 8.4,
+  reading through the file cache (`innodb_flush_method=fsync`) then took it to 335 s.
 
-**How to find it:** `grep -niE 'set [a-z_.]+ *= *\(select'` (an `UPDATE` with a subquery per row). Also
+**How to find it:** `grep -rniE 'set [a-z_.]+ *= *\(select'` (an `UPDATE` with a subquery per row; fine
+when it reads a small indexed table). Also
 look for lookup functions such as `OBS_VALUE_NUMERIC(t.encounter_id, …)` called in an `UPDATE`'s `SET`.
 
 **Evidence:** zl-etl
@@ -267,17 +281,18 @@ set @key_popn_sw  = concept_from_mapping('CIEL','160579');
 and o.concept_id in (@key_popn_msm, @key_popn_sw)
 ```
 
-**Why:** with function calls in the list, 8.4 didn't use the index on `concept_id`. It read every obs
-of the encounters and filtered them afterwards. With variables, both engines look the rows up by
-concept. A single `col = f()` is not affected ([P8](#p8-declare-lookup-functions-deterministic)).
+**Why:** not fully known. With function calls in the list, 8.4 appeared to read every obs of the
+encounters and filter them afterwards. We couldn't confirm the plan, because 8.4's `EXPLAIN` is
+unreliable for this shape ([P8](#p8-declare-lookup-functions-deterministic)), and a simple synthetic
+test used the index. Variables are plain values, so both engines can use the index on them. A single
+`col = f()` is not affected.
 
 **Measured effect:**
 - `hiv_patient`'s key-population statement: 3.6 s → 0.07 s on 8.4 and 1.7 s → 0.17 s on 5.6, the same
-  rows.
+  rows. The same change also put an `ENCOUNTER_TYPE()` call in a variable.
 - `covid_lab_test`'s slowest statement: 12 s → 0.35 s on 8.4.
 
-**How to find it:** `grep -niE 'in *\( *[a-z_]+\('` (matches `IN (f(…), …)`; a hit on `IN (SELECT` is
-P5's).
+**How to find it:** `grep -rniE '\bin *\( *[a-z_]+\('` (matches `IN (f(…), …)`).
 
 **Evidence:** zl-etl
 [9866de9](https://github.com/PIH/zl-etl/commit/9866de9b6decd8b5c151549fe5b66266a8b87db4),
@@ -299,7 +314,8 @@ end
 
 **Why:** in `where concept_id = f('PIH','…')`, a `DETERMINISTIC` function with constant arguments is
 called a few times and the index is used. Without it, MySQL calls the function once for every row it
-examines and can't use the index. 5.6 and 8.4 behave the same here. Also, 8.4's `EXPLAIN` (and
+examines and can't use the index. One exception: a single-table `UPDATE` or `DELETE … WHERE col = f()`
+calls it once per matched row, still using the index. 5.6 and 8.4 behave the same here. Also, 8.4's `EXPLAIN` (and
 `EXPLAIN ANALYZE`) shows a full scan for `col IN (f(), f())` even when the real run uses the index: time
 the statement rather than trust that plan.
 
@@ -307,7 +323,7 @@ the statement rather than trust that plan.
 took about 3 s without `DETERMINISTIC`. Every function in our ETLs and in pihemr is already declared
 `DETERMINISTIC`, so this costs nothing today. The rule keeps it that way.
 
-**How to find it:** `grep -niE -A6 'create function'` and check each has `deterministic`.
+**How to find it:** `grep -niE -A10 'create function'` and check each has `deterministic`.
 
 **Evidence:** a synthetic test on MySQL 5.6.51 and 8.4.13; no fix was needed.
 
@@ -329,9 +345,9 @@ set t.score = o.value_numeric;
 **Why:** without the index, 8.4 chose to read `obs` first and scan the whole temporary table for each
 obs row. 5.6 joined the other way round by chance.
 
-**Measured effect:** `ed_triage` (one site): before the fix, one of these `UPDATE`s took 0.5 s on 5.6 and
-30 s on 8.4. With the index, the whole job on 8.4 went from 44.3 s to 27.1 s. On 5.6 the job went from 18.9 s to 27.2 s in the same rerun: so
-far unexplained, and the result is the same.
+**Measured effect:** `ed_triage` (one site): before the fix, one of these `UPDATE`s took 0.5 s on 5.6
+and 30 s on 8.4. The whole job, from two runs (before and after the fix): 18.9 s / 44.3 s, then
+27.2 s / 27.1 s, with the same result. Why 5.6 took longer on the second run isn't known.
 
 **How to find it:** for each `create temporary table`, check the columns used in `update … join … on
 t.<col>` against its `create index` lines.
@@ -350,7 +366,7 @@ join to a grouped or picked row ([P3](#p3-dont-pick-a-row-with-an-ordered-derive
 update temp_patient t join obs o on o.person_id = t.patient_id and o.concept_id = @civil_status
 set t.marital_status = concept_name(o.value_coded, @locale);
 
--- After: the latest obs, picked first
+-- After: the latest entered obs (highest obs_id), picked first
 update temp_patient t
 join (select person_id, max(obs_id) as obs_id from obs
       where concept_id = @civil_status and voided = 0 group by person_id) l on l.person_id = t.patient_id
@@ -361,9 +377,46 @@ set t.marital_status = concept_name(o.value_coded, @locale);
 **Why:** when several rows match, MySQL updates the target with one of them and the result depends on
 the plan, on any engine.
 
-**Measured effect:** none measured yet. Existing SQL has about 250 statements of this shape. They are
+**Measured effect:** none measured yet. zl-etl alone has about 250 statements that join `obs` copies
+this way. They are
 fixed only where a comparison shows a difference, as `ed_triage` might.
 
 **How to find it:** no reliable pattern. Look for `update … join obs` without a grouped subquery.
 
 **Evidence:** none yet.
+
+## P11: Number rows without session variables
+
+**Rule:** To number rows within a group (1, 2, 3 per patient), count the earlier rows of the group and
+add 1. Don't number them with `@var := …` in a `SELECT`.
+
+```sql
+-- Before: depends on the order the engine evaluates the expressions and rows
+select @r := if(@u = patient_id, @r + 1, 1) as index_asc, patient_id, encounter_id, @u := patient_id
+from temp_dispensing, (select @r := 1) r, (select @u := 0) u
+order by patient_id, dispense_date, encounter_id;
+
+-- After: the count of the patient's earlier rows, plus 1
+create temporary table temp_dispensing_order (index (patient_id, dispense_date, encounter_id))
+select patient_id, dispense_date, encounter_id from temp_dispensing;
+update temp_dispensing t set index_asc =
+    (select count(*) from temp_dispensing_order c
+     where c.patient_id = t.patient_id
+       and (c.dispense_date < t.dispense_date
+            or (c.dispense_date = t.dispense_date and c.encounter_id < t.encounter_id))) + 1;
+```
+
+**Why:** MySQL doesn't define the order in which a `SELECT` evaluates its expressions, or whether a
+derived table's `ORDER BY` is kept ([P3](#p3-dont-pick-a-row-with-an-ordered-derived-table)). 5.6 gave
+every row 1 in some of our jobs; 8.4 gave 1..n. `ROW_NUMBER()` would be the clean answer, but it exists
+only from MySQL 8.0, and the SQL has to run on 5.6 too until every site has moved.
+
+**Measured effect:** a different result in the jobs that were fixed, where the numbering differed between
+the engines. About a dozen zl-etl jobs still use the old form and compared the same so far: fix them
+when you change them, or when a comparison shows a difference.
+
+**How to find it:** `grep -rniE '@[a-z_]+ *:= *(if|case|@)'`
+
+**Evidence:** zl-etl
+[ad6643e](https://github.com/PIH/zl-etl/commit/ad6643e622f7aeeca61a5651eb799ed3b521a004),
+[2451ce6](https://github.com/PIH/zl-etl/commit/2451ce6948bbe272a93964686a29ec2003b9dcaf).

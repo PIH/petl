@@ -7,8 +7,9 @@ Server-side details for PIH's hosts (Puppet, restores, the move itself) are in m
 
 **In short:** 8.4 gives the same results as 5.6 once the SQL follows the rules in
 [sql-patterns.md](sql-patterns.md). For the same work it uses more CPU per row. Several of its defaults
-make it look much slower than it is until they are set right (below). With those settings, the PETL
-jobs we compared took about the same time or less on 8.4.
+make it look much slower than it is until they are set right (below). On the sites compared so far,
+with both copies reading through the file cache, most PETL jobs took the same time or less on 8.4.
+The largest site and production-like memory settings are still to be measured.
 
 ## Server settings
 
@@ -47,15 +48,20 @@ The SQL differences are written up as rules, each with its measurements:
 
 Also known, and handled elsewhere:
 - 8.4's default `sql_mode` includes `ONLY_FULL_GROUP_BY`. We run without it, since our SQL has about
-  100 loose `GROUP BY` statements; where one of them picks a value, P3 and P10 apply.
-- `@var` row numbering behaves differently, so the ETLs no longer use it.
+  100 loose `GROUP BY` statements (a column in the `SELECT` that is neither grouped nor aggregated).
+  Such a column's value comes from any row of the group, on any engine. There is no rule for it yet:
+  none has shown a difference in a comparison so far.
+- `@var` row numbering gives different numbers on 5.6 and 8.4
+  ([P11](sql-patterns.md#p11-number-rows-without-session-variables)). Several jobs in each ETL still use it;
+  in the comparisons so far they gave the same results on both engines.
 - `ROW_NUMBER()` and other window functions exist only on 8.x, so SQL that has to run on both can't use them.
 
 ## Results
 
 zl-etl's jobs, run by PETL against a 5.6 and an 8.4 copy of the same site database, comparing every
 job's rows, checksum and time ([how](evaluating-an-engine.md)). The copies have a 256 MB buffer pool,
-and the 8.4 copy runs with `innodb_flush_method=fsync`. Times are whole-extract seconds.
+and the 8.4 copy runs with `innodb_flush_method=fsync`. Times are whole-extract seconds. The run was on
+zl-etl's SQL before the `mch_status` and `ed_triage` fixes below.
 
 | Site | Jobs | Result | Total 5.6 / 8.4 (s) |
 |------|------|--------|---------------------|
@@ -76,8 +82,8 @@ different row count or checksum.
 - The one difference, `mch_status` at saint_marc_sspe, was SQL numbering rows in no stated order. It
   was fixed ([P1](sql-patterns.md#p1-number-rows-in-a-stated-order)) and is the same on a rerun.
 - `ed_triage` was slower at lacolline and cercalasource. It was fixed
-  ([P9](sql-patterns.md#p9-index-a-temporary-table-on-the-columns-updates-join-on)); a rerun at
-  lacolline gave 27.2 s / 27.1 s.
+  ([P9](sql-patterns.md#p9-index-a-temporary-table-on-the-columns-updates-join-on)). A rerun at
+  lacolline gave 27.2 s / 27.1 s; cercalasource hasn't been rerun yet.
 - `adt_encounters` stays slower on 8.4 at three sites, under a second either way (0.4 s / 1.0 s at
   saint_marc_sspe). Its function calls have the same plans and cost under 2 ms each on both engines.
   It was left as it is.
@@ -85,7 +91,7 @@ different row count or checksum.
   example `ncd_patient_table_staging` at lacolline, 263 s → 1015 s). With `fsync` that is gone, which is
   why a fair comparison needs it ([evaluating-an-engine.md](evaluating-an-engine.md#make-the-comparison-fair)).
 
-The result files are in [results/](results/).
+The result files will be in [results/](results/), once they are copied from the test server.
 
 ## Recommendation
 
@@ -96,9 +102,14 @@ support dates, an in-place path to 9.7, and unchanged JDBC and Liquibase behavio
 What the comparisons add so far:
 - No difference in results has been an engine fault. Every one was SQL whose answer depended on row
   order, and each is now a rule.
-- With the settings above, PETL is as fast or faster on 8.4.
+- With the settings above and both copies reading through the file cache, most jobs took the same time
+  or less on 8.4 at the sites compared. One small job (`adt_encounters`) stays slower. An earlier Sierra
+  Leone test, before these settings, took 1 h 12 min on 8.4 and 1 h 01 min on 5.6.
 
 Still open:
-- the largest site (zl-central) on the current SQL with `fsync`;
+- the largest site (zl-central) on the current SQL with `fsync` (its earlier run, before these
+  settings, took 19097 s on 5.6 and 25569 s on 8.4);
+- 8.4 with its production settings (`O_DIRECT` and a buffer pool that holds the data), which these
+  comparisons didn't use;
 - production settings that need real hardware: buffer pool size, whether to keep binary logging, and
   import time within the outage window.

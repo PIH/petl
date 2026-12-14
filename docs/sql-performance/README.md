@@ -11,7 +11,7 @@ to 8.4, and is kept up to date as we learn more.
 | Writing or changing ETL SQL (person or agent) | [sql-patterns.md](sql-patterns.md): the rules, with an index at the top |
 | Choosing a MySQL version, or configuring a server | [engine-comparison-mysql-5.6-vs-8.4.md](engine-comparison-mysql-5.6-vs-8.4.md) |
 | Testing another engine (a newer MySQL, MariaDB, ...) | [evaluating-an-engine.md](evaluating-an-engine.md) |
-| Looking for the numbers behind a claim | [results/](results/) |
+| Looking for the numbers behind a claim | [results/](results/) (being added) |
 
 ## For agents working in an ETL repo
 
