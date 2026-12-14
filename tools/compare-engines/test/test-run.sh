@@ -253,6 +253,8 @@ test_interrupt_ends_the_run_cleanly() {
     assert_equals 1 "$(grep -c 'zl-etl-digest' "$STUB_LOG")"
     [ ! -e "$RESULTS/digest-a.tsv.tmp" ] || fail "half-written TSV left"
     [ ! -e "$RESULTS/digest-a.tsv" ] || fail "truncated TSV promoted"
+    # nothing of the unfinished step is kept: no temporary jobs log, statements or finished marker either
+    assert_equals "" "$(ls -A "$RESULTS" | grep -E '^digest-a.*(\.tmp|\.finished)')"
 }
 
 test_unfinished_digest_is_not_done() {

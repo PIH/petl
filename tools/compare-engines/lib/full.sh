@@ -77,6 +77,7 @@ remove_sqlserver() {
 # digest run, the step counts as done only if the entrypoint printed its success line; otherwise the log
 # is kept as .partial-<time>. A MySQL container is given the Docker socket because PETL starts and stops
 # it itself.
+# shellcheck disable=SC2034 # DS_STEP_TMP is read by cleanup_run in lib/run.sh
 run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <password> <container> <sql server port>
     local step=$1 image=$2 host=$3 port=$4 user=$5 password=$6 container=$7 sa_port=$8
     local log="$RESULTS_DIR/$step-jobs.log" tsv="$RESULTS_DIR/$step-warehouse.tsv" finished="$RESULTS_DIR/$step.finished"
@@ -94,6 +95,7 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
 
     DS_CONFIG=$(mktemp)
     DS_TSV_TMP="$log.tmp"
+    DS_STEP_TMP=("$finished")
     write_datasource_config "$DS_CONFIG" "$PETL_SITE" "$host" "$port" "$user" "$password" "$container"
     append_warehouse_datasource "$DS_CONFIG" 127.0.0.1 "$sa_port" "$sa_password"
     if [ -n "$container" ]; then
@@ -117,6 +119,7 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
     if [ ! -f "$finished" ]; then
         mv "$log.tmp" "$log.partial-$now"
         DS_TSV_TMP=
+        DS_STEP_TMP=()
         remove_sqlserver
         if past_deadline; then
             report_deadline_stop "$step" "$log.partial-$now"
@@ -130,6 +133,7 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
     rm -f "$finished"
     mv "$log.tmp" "$log"
     DS_TSV_TMP=
+    DS_STEP_TMP=()
     if [ "$rc" -ne 0 ]; then
         echo "$step: PETL exit status $rc, but it finished (see Failed lines in $log)" >&2
     fi

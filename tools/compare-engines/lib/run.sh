@@ -118,13 +118,15 @@ stop_petl_run() {
     STEP_ENDPOINT_CONTAINER=
 }
 
-# Removes what a run leaves behind if it stops: the datasource config (it holds the password) and a
-# half-written TSV, and the throwaway SQL Server container of a full run (FULL_SQLSERVER, empty otherwise).
+# Removes what a run leaves behind if it stops: the datasource config (it holds the password), the
+# unfinished step's temporary files (DS_TSV_TMP and its siblings: jobs log, statements, finished marker),
+# and the throwaway SQL Server container of a full run (FULL_SQLSERVER, empty otherwise).
 cleanup_run() {
     stop_petl_run
-    rm -f "${DS_CONFIG:-}" "${DS_TSV_TMP:-}"
+    rm -f "${DS_CONFIG:-}" "${DS_TSV_TMP:-}" "${DS_STEP_TMP[@]+"${DS_STEP_TMP[@]}"}"
     DS_CONFIG=
     DS_TSV_TMP=
+    DS_STEP_TMP=()
     if [ -n "${FULL_SQLSERVER:-}" ]; then
         docker rm -f "$FULL_SQLSERVER" > /dev/null 2>&1 || true
         FULL_SQLSERVER=
@@ -249,6 +251,7 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
     rm -f "$finished"
     DS_CONFIG=$(mktemp)
     DS_TSV_TMP="$tsv.tmp"
+    DS_STEP_TMP=("$log.tmp" "$statements.tmp" "$statements.tmp.unsorted" "$finished")
     write_datasource_config "$DS_CONFIG" "$PETL_SITE" "$host" "$port" "$user" "$password" "$container"
     if [ -n "$container" ]; then
         socket=(-v /var/run/docker.sock:/var/run/docker.sock)
@@ -280,6 +283,7 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
         mv "$log.tmp" "$log.partial-$now"
         mv "$statements.tmp" "$statements.partial-$now" 2> /dev/null || true
         DS_TSV_TMP=
+        DS_STEP_TMP=()
         if past_deadline; then
             report_deadline_stop "$step" "$tsv.partial-$now"
             show_jobs_log_tail "$log.partial-$now"
@@ -295,6 +299,7 @@ run_digest_step() { # <step: digest-a|digest-b> <digest image> <host> <port> <us
     mv "$statements.tmp" "$statements"
     echo "$started_on $(petl_date)" > "$RESULTS_DIR/$step.dates"
     DS_TSV_TMP=
+    DS_STEP_TMP=()
     if [ "$rc" -ne 0 ]; then
         echo "$step: PETL exit status $rc, but it finished (see error rows in $tsv)" >&2
     fi
@@ -477,6 +482,7 @@ prepare_run() { # <etl> <site> <command name>
 
     DS_CONFIG=
     DS_TSV_TMP=
+    DS_STEP_TMP=()
     trap cleanup_run EXIT
     trap 'cleanup_run; exit 130' INT
     trap 'cleanup_run; exit 143' TERM
