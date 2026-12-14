@@ -67,7 +67,7 @@ beside the tool):
   `full` jobs log below. If a step does not finish, the last ten of them are printed, and the log is kept as
   `.partial-<time>` beside the partial TSV.
 - `digest-a-statements.tsv`, `digest-b-statements.tsv`: each extract statement's time, one line per
-  statement: job, statement number (from 1), ms, and the start of the statement with quoted strings replaced
+  statement: job, statement number (from 1), ms, and the start of the statement with comments removed and quoted strings replaced
   by `?`. Empty from a PETL older than these lines.
 - `compare.tsv`: one line per job, side by side.
 - `statements-compare.tsv`: the statements of both sides joined by job and number, biggest difference in

@@ -120,6 +120,16 @@ public class SqlExtractDigestJobTest extends BasePetlTest {
         Assert.assertEquals("update t set a = ? where b = ? and c = ?",
                 SqlExtractDigestJob.summarise("update t\n\tset a = 'Jean''s'\n where b = \"x\\\"y\" and c = 'it\\'s'"));
         Assert.assertEquals("select ?", SqlExtractDigestJob.summarise("select 'never closed\nJean"));
+        // A quote mark in a comment must not shift the pairing of the quotes after it.
+        Assert.assertEquals("select a, b from t where name = ?",
+                SqlExtractDigestJob.summarise("select a, -- don't\n b from t where name = 'Jean Pierre'"));
+        Assert.assertEquals("select a, b from t where name = ?",
+                SqlExtractDigestJob.summarise("select a, # don't\n b from t where name = 'Jean Pierre'"));
+        Assert.assertEquals("select a, b from t where name = ?",
+                SqlExtractDigestJob.summarise("select a, /* it's */ b from t where name = 'Jean Pierre'"));
+        Assert.assertEquals("select ?", SqlExtractDigestJob.summarise("select '-- not a comment'"));
+        Assert.assertEquals("select 1 - -1", SqlExtractDigestJob.summarise("select 1 - -1"));
+        Assert.assertEquals("select 1", SqlExtractDigestJob.summarise("select 1 /* never closed 'Jean"));
         String longStatement = "select " + String.join(", ", Collections.nCopies(100, "column_name"));
         Assert.assertEquals(SqlExtractDigestJob.STATEMENT_LENGTH, SqlExtractDigestJob.summarise(longStatement).length());
     }

@@ -51,16 +51,64 @@ public class SqlExtractDigestJob extends SqlExtractJob {
     }
 
     /**
-     * The start of a statement, to recognise it by: whitespace (tabs and line breaks included) collapsed to single
-     * spaces, each quoted string (single or double quotes, an unclosed one to the end) replaced by ?, then cut to
-     * STATEMENT_LENGTH characters.
+     * The start of a statement, to recognise it by: comments removed, each quoted string (single or double quotes,
+     * an unclosed one to the end) replaced by ?, whitespace (tabs and line breaks included) collapsed to single
+     * spaces, then cut to STATEMENT_LENGTH characters.  One pass over the text, so that a quote mark inside a
+     * comment cannot shift the pairing of the quotes after it and let a quoted string through.
      */
     static String summarise(String sqlStatement) {
-        String s = sqlStatement.replaceAll("'(?:[^'\\\\]|\\\\.|'')*('|$)", "?")
-                .replaceAll("\"(?:[^\"\\\\]|\\\\.|\"\")*(\"|$)", "?")
-                .replaceAll("\\s+", " ")
-                .trim();
+        StringBuilder out = new StringBuilder();
+        String sql = sqlStatement;
+        int n = sql.length();
+        int i = 0;
+        while (i < n) {
+            char c = sql.charAt(i);
+            if (c == '\'' || c == '"') {
+                i = endOfQuoted(sql, i);
+                out.append('?');
+            }
+            else if (c == '#' || (c == '-' && i + 1 < n && sql.charAt(i + 1) == '-'
+                    && (i + 2 == n || Character.isWhitespace(sql.charAt(i + 2))))) {
+                int eol = sql.indexOf('\n', i);
+                i = eol < 0 ? n : eol;
+                out.append(' ');
+            }
+            else if (c == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
+                int end = sql.indexOf("*/", i + 2);
+                i = end < 0 ? n : end + 2;
+                out.append(' ');
+            }
+            else {
+                out.append(c);
+                i++;
+            }
+        }
+        String s = out.toString().replaceAll("\\s+", " ").trim();
         return s.length() > STATEMENT_LENGTH ? s.substring(0, STATEMENT_LENGTH) : s;
+    }
+
+    /** The index just after the quoted string that starts at start: a backslash escapes, a doubled quote is one. */
+    private static int endOfQuoted(String sql, int start) {
+        char quote = sql.charAt(start);
+        int i = start + 1;
+        while (i < sql.length()) {
+            char c = sql.charAt(i);
+            if (c == '\\') {
+                i += 2;
+            }
+            else if (c == quote) {
+                if (i + 1 < sql.length() && sql.charAt(i + 1) == quote) {
+                    i += 2;
+                }
+                else {
+                    return i + 1;
+                }
+            }
+            else {
+                i++;
+            }
+        }
+        return sql.length();
     }
 
     @Override
