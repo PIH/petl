@@ -72,7 +72,7 @@ fixed the same way before any difference showed.
 [448d537](https://github.com/PIH/zl-etl/commit/448d5377e4c9a62543a4126d9dc49d3cd9a46e33),
 [5ad6aad](https://github.com/PIH/zl-etl/commit/5ad6aad81830e152279c19b4aea012a357af6304),
 [8de9cfc](https://github.com/PIH/zl-etl/commit/8de9cfcec9876cba99dde0eafa8db990f7df7bc2);
-liberia-etl [#45](https://github.com/PIH/liberia-etl/pull/45).
+liberia-etl [dcd1aaf](https://github.com/PIH/liberia-etl/commit/dcd1aaf41c25a5f6ee67d33072b84ea2c29de2c6).
 
 ## P2: Order every GROUP_CONCAT, and break LIMIT 1 ties
 
