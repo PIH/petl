@@ -495,6 +495,23 @@ configuration:
     [ ! -e "$RESULTS" ] || fail "the whole run's results directory was made"
 }
 
+test_jobs_only_drops_a_left_out_job_with_its_own_keys() {
+    fresh_home
+    local LOAD_TEMPLATE=load-common-data-from-openmrs.yml PETL_SITE=s PARTITION=1
+    mkdir -p "$COMPARE_ENGINES_HOME/src/zl-etl/jobs"
+    printf '%s\n' 'configuration:' '  iterations:' \
+        '    - tableName: "a"' \
+        '    - tableName: "b"' '      conditional: "select 0"' \
+        '    - tableName: "c"' \
+        '  after: "x"' > "$COMPARE_ENGINES_HOME/src/zl-etl/jobs/$LOAD_TEMPLATE"
+    write_jobs_only zl-etl a,c "$WORK/only"
+    assert_equals 'configuration:
+  iterations:
+    - tableName: "a"
+    - tableName: "c"
+  after: "x"' "$(cat "$WORK/only/jobs-$LOAD_TEMPLATE")"
+}
+
 test_jobs_without_it_runs_the_whole_template() {
     fresh_home
     write_load_template

@@ -218,12 +218,17 @@ write_jobs_only() { # <etl> <jobs> <directory>
     local template
     template=$(site_load_template "$1")
     mkdir -p "$3"
+    # A left-out job's item is dropped whole: its `- tableName` line and the more-indented lines under it
+    # (any other keys of that item), so they cannot attach to the item before it.
     tr -d '\r' < "$template" | awk -v jobs=",$2," '
+        { indent = match($0, /[^ ]/) - 1 }
+        skipping && indent > skip_indent { next }
+        { skipping = 0 }
         /^ *- tableName: "/ {
             name = $0
             sub(/^ *- tableName: "/, "", name)
             sub(/".*/, "", name)
-            if (index(jobs, "," name ",") == 0) next
+            if (index(jobs, "," name ",") == 0) { skipping = 1; skip_indent = indent; next }
         }
         { print }
     ' > "$3/jobs-$LOAD_TEMPLATE" || return 1
