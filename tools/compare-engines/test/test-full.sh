@@ -34,7 +34,7 @@ case "$1" in
         cat > "$STUB_LOG.stdin"
         case "$*" in
             *-e\ SQLCMDPASSWORD*)
-                if grep -q CHECKSUM_AGG "$STUB_LOG.stdin"; then
+                if grep -q HASHBYTES "$STUB_LOG.stdin"; then
                     # side of this call: the number of sqlserver containers started so far
                     case "$*" in *sqlserver-a*) v=1 ;; *) v=2 ;; esac
                     printf '\nperson.person_id\tok\t10\t%s\tint\t\t\t\n\n' "$v"
@@ -215,9 +215,13 @@ test_warehouse_sql_lists_every_column() {
     assert_contains "$text" "INFORMATION_SCHEMA.COLUMNS"
     assert_contains "$text" "BASE TABLE"
     assert_contains "$text" "COUNT(*)"
-    assert_contains "$text" "CHECKSUM_AGG(BINARY_CHECKSUM("
+    # a sum of per-value hashes, with the non-null count: CHECKSUM_AGG XORs, so values that appear an
+    # even number of times cancel out
+    assert_contains "$text" "HASHBYTES(''SHA2_256'', CONVERT(varbinary(max), "
+    assert_contains "$text" "AS decimal(38, 0))), '':'', COUNT("
+    assert_not_contains "$text" "CHECKSUM_AGG("
     assert_contains "$text" "'ok'"
-    # types BINARY_CHECKSUM cannot take are cast, not skipped
+    # types that cannot be converted to varbinary are cast, not skipped
     assert_contains "$text" "AS varchar(max)"
     assert_contains "$text" "AS nvarchar(max)"
     assert_contains "$text" "AS varbinary(max)"

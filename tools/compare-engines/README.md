@@ -116,7 +116,11 @@ statuses apply as below.
 
 `full` needs memory for one SQL Server at a time. Each is capped at 4096 MB by default (`--sqlserver-memory-mb`, at least 2048); petl-test has 15 GB. It is slow: a whole site's load, twice.
 
-Text, ntext, image and xml columns are cast before they are checksummed, so they are compared too. geography, geometry and hierarchyid columns are left out.
+A column's checksum is a sum of a SHA-256 hash of each value, with the count of values that are not
+NULL. It compares the values a column holds, not which row holds them: a value that moved to another
+row of the same column is not seen (`compare`'s per-row digest is what catches that). Text, ntext,
+image and xml columns are cast before they are checksummed, so they are compared too. geography,
+geometry and hierarchyid columns are left out.
 
 ## What the statuses mean
 
