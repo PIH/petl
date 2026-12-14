@@ -4,6 +4,9 @@ Runs the same ETL on two MySQL servers (for example MySQL 5.6 and 8.4) and compa
 It was built for UHM-3175, the MySQL upgrade. The design, and why it is built this way, is in
 [the design document](https://github.com/PIH/mirebalais-puppet/blob/UHM-3175/docs/mysql-upgrade/designs/2026-12-11-petl-sql-comparison.md).
 
+What its comparisons taught us, how to make one fair and what to re-check on a new engine are in
+[docs/sql-performance](../../docs/sql-performance/README.md).
+
 There are two ways to compare:
 
 - `compare` runs only the extract queries, as a "digest": for each job it records a row count, a
