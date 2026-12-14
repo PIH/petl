@@ -30,3 +30,27 @@ jobs:
 
     - name: Run tests against MySQL 8.4
       run: mvn -B test --file pom.xml -Dpetl.test.mysql.version=8.4
+
+  compare-engines:
+    # tools/compare-engines' shell tests: each file runs in a bash:5 container with docker and git stubbed.
+    # The ETL checkouts are for the tests that check etl/<etl>.conf against each ETL's jobs.
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/checkout@v7
+      with: { repository: PIH/zl-etl, path: etl/zl-etl }
+    - uses: actions/checkout@v7
+      with: { repository: PIH/sl-etl, path: etl/sl-etl }
+    - uses: actions/checkout@v7
+      with: { repository: PIH/ces-etl, path: etl/ces-etl }
+    - uses: actions/checkout@v7
+      with: { repository: PIH/liberia-etl, path: etl/liberia-etl }
+    - name: Run compare-engines tests
+      run: |
+        export ZL_ETL_DIR=$PWD/etl/zl-etl SL_ETL_DIR=$PWD/etl/sl-etl CES_ETL_DIR=$PWD/etl/ces-etl LIBERIA_ETL_DIR=$PWD/etl/liberia-etl
+        failed=0
+        for t in tools/compare-engines/test/test-*.sh; do
+          echo "== $t"
+          "$t" || failed=1
+        done
+        exit $failed
