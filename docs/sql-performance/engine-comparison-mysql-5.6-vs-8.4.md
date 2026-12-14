@@ -7,9 +7,10 @@ Server-side details for PIH's hosts (Puppet, restores, the move itself) are in m
 
 **In short:** 8.4 gives the same results as 5.6 once the SQL follows the rules in
 [sql-patterns.md](sql-patterns.md). For the same work it uses more CPU per row. Several of its defaults
-make it look much slower than it is until they are set right (below). On the sites compared so far,
-with both copies reading through the file cache, most PETL jobs took the same time or less on 8.4.
-The largest site and production-like memory settings are still to be measured.
+make it look much slower than it is until they are set right (below). On every site compared,
+including the largest (zl-central), with both copies reading through the file cache, most PETL jobs took
+the same time or less on 8.4, and zl-central's whole extract took 37% less time. Production-like memory
+settings are still to be measured.
 
 ## Server settings
 
@@ -60,38 +61,41 @@ Also known, and handled elsewhere:
 
 zl-etl's jobs, run by PETL against a 5.6 and an 8.4 copy of the same site database, comparing every
 job's rows, checksum and time ([how](evaluating-an-engine.md)). The copies have a 256 MB buffer pool,
-and the 8.4 copy runs with `innodb_flush_method=fsync`. Times are whole-extract seconds. The run was on
-zl-etl's SQL before the `mch_status` and `ed_triage` fixes below.
+and the 8.4 copy runs with `innodb_flush_method=fsync`. Times are whole-extract seconds. zl-central ran
+on zl-etl's merged SQL; the other sites ran before the `mch_status` and `ed_triage` fixes below. Each
+site links to its result files.
 
 | Site | Jobs | Result | Total 5.6 / 8.4 (s) |
 |------|------|--------|---------------------|
-| lacolline | 57 | 51 same, 5 faster, 1 slower | 1577 / 1137 |
-| thomonde | 57 | 51 same, 5 faster, 1 slower | 1732 / 1212 |
-| belladere | 57 | 51 same, 5 faster, 1 slower | 1391 / 1121 |
-| boucancarre | 57 | 53 same, 4 faster | 225 / 160 |
-| cercalasource | 57 | 52 same, 4 faster, 1 slower | 793 / 578 |
-| petiteriviere | 57 | 57 same | 77 / 71 |
-| verrettes | 57 | 57 same | 70 / 72 |
-| saint_marc_sspe | 57 | 49 same, 6 faster, 1 slower, 1 differs | 1371 / 948 |
-| hiv | 34 | 31 same, 3 faster | 10461 / 7060 |
+| [lacolline](results/2026-12-13-zl-etl-lacolline/) | 57 | 51 same, 5 faster, 1 slower | 1577 / 1137 |
+| [thomonde](results/2026-12-13-zl-etl-thomonde/) | 57 | 51 same, 5 faster, 1 slower | 1732 / 1212 |
+| [belladere](results/2026-12-13-zl-etl-belladere/) | 57 | 51 same, 5 faster, 1 slower | 1391 / 1121 |
+| [boucancarre](results/2026-12-13-zl-etl-boucancarre/) | 57 | 53 same, 4 faster | 225 / 160 |
+| [cercalasource](results/2026-12-13-zl-etl-cercalasource/) | 57 | 52 same, 4 faster, 1 slower | 793 / 578 |
+| [petiteriviere](results/2026-12-13-zl-etl-petiteriviere/) | 57 | 57 same | 77 / 71 |
+| [verrettes](results/2026-12-13-zl-etl-verrettes/) | 57 | 57 same | 70 / 72 |
+| [saint_marc_sspe](results/2026-12-13-zl-etl-saint_marc_sspe/) | 57 | 49 same, 6 faster, 1 slower, 1 differs | 1371 / 948 |
+| [hiv](results/2026-12-14-zl-etl-hiv/) | 34 | 31 same, 3 faster | 10461 / 7060 |
+| [zl-central](results/2026-12-14-zl-etl-zl-central/) | 57 | 51 same, 6 faster | 18230 / 11415 |
 
 "Same" means the same row count and checksum, and a similar time. "Slower" and "faster" also have the
 same data, but one side took more than twice as long (and at least a second). "Differs" means a
 different row count or checksum.
 
 - The one difference, `mch_status` at saint_marc_sspe, was SQL numbering rows in no stated order. It
-  was fixed ([P1](sql-patterns.md#p1-number-rows-in-a-stated-order)) and is the same on a rerun.
+  was fixed ([P1](sql-patterns.md#p1-number-rows-in-a-stated-order)) and is the same on a rerun
+  ([results](results/2026-12-14-zl-etl-saint_marc_sspe-jobs/)).
 - `ed_triage` was slower at lacolline and cercalasource. It was fixed
   ([P9](sql-patterns.md#p9-index-a-temporary-table-on-the-columns-updates-join-on)). A rerun at
-  lacolline gave 27.2 s / 27.1 s; cercalasource hasn't been rerun yet.
+  lacolline gave 27.2 s / 27.1 s ([results](results/2026-12-14-zl-etl-lacolline-jobs/)), and at zl-central,
+  on the fixed SQL, 323.8 s / 298.8 s. cercalasource hasn't been rerun.
 - `adt_encounters` stays slower on 8.4 at three sites, under a second either way (0.4 s / 1.0 s at
   saint_marc_sspe). Its function calls have the same plans and cost under 2 ms each on both engines.
   It was left as it is.
 - Earlier runs, before `fsync` on the 8.4 copies, showed 8.4 slower on jobs that read row by row (for
   example `ncd_patient_table_staging` at lacolline, 263 s → 1015 s). With `fsync` that is gone, which is
   why a fair comparison needs it ([evaluating-an-engine.md](evaluating-an-engine.md#make-the-comparison-fair)).
-
-The result files will be in [results/](results/), once they are copied from the test server.
+  At zl-central the earlier run took 19097 s on 5.6 and 25569 s on 8.4; with `fsync`, 18230 s and 11415 s.
 
 ## Recommendation
 
@@ -103,12 +107,11 @@ What the comparisons add so far:
 - No difference in results has been an engine fault. Every one was SQL whose answer depended on row
   order, and each is now a rule.
 - With the settings above and both copies reading through the file cache, most jobs took the same time
-  or less on 8.4 at the sites compared. One small job (`adt_encounters`) stays slower. An earlier Sierra
+  or less on 8.4 at every site compared, including the largest. One small job (`adt_encounters`) stays
+  slower. An earlier Sierra
   Leone test, before these settings, took 1 h 12 min on 8.4 and 1 h 01 min on 5.6.
 
 Still open:
-- the largest site (zl-central) on the current SQL with `fsync` (its earlier run, before these
-  settings, took 19097 s on 5.6 and 25569 s on 8.4);
 - 8.4 with its production settings (`O_DIRECT` and a buffer pool that holds the data), which these
   comparisons didn't use;
 - production settings that need real hardware: buffer pool size, whether to keep binary logging, and

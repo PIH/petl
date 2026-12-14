@@ -1,0 +1,133 @@
+ed_triage	39	194	4550	4356	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id = @rr set t
+ed_triage	27	4883	3623	-1260	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@queue_sta
+ed_triage	72	1025	31	-994	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@triage_di
+ed_triage	17	1239	1799	560	UPDATE temp_ed_patient SET dossier_id = DOSID(patient_id)
+ed_triage	68	608	53	-555	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id = @triage_d
+ed_triage	41	214	706	492	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@o2 set t.
+ed_triage	92	1307	835	-472	create temporary table temp_ed_obs select o.obs_id, o.encounter_id, concept_name(o.value_coded,@locale) ?, o.obs_datetim
+ed_triage	90	1048	585	-463	update temp_ED_Triage t set EDNote_encounter_id = latestEncForminVisit(patient_id, @consEncName,visit_id, @edNoteForm,nu
+ed_triage	70	509	66	-443	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@triage_di
+ed_triage	86	1081	739	-342	update temp_ED_Triage t set Consult_encounter_id = latestEncForminVisit(patient_id, @consEncName,visit_id, @consForm,nul
+mch_status	13	1178	848	-330	UPDATE temp_mch_status t SET t.emr_id = zlemr(t.patient_id)
+ed_triage	21	819	504	-315	UPDATE temp_ED_Triage SET provider = PROVIDER(encounter_id)
+ed_triage	11	686	970	284	insert into temp_ED_Triage (patient_id, encounter_id, visit_id, location_id, Triage_datetime, date_entered, user_entered
+ed_triage	78	2772	2558	-214	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id = @gv set t
+ed_triage	64	243	31	-212	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@triage_di
+ed_triage	33	335	534	199	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@chief_com
+ed_triage	96	451	595	144	Select CONCAT(@partition, ?, encounter_id) as encounter_id, date_entered, user_entered, CONCAT(@partition, ?, visit_id) 
+ed_triage	52	443	302	-141	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id = @triage_d
+ed_triage	23	502	378	-124	update temp_ED_Triage t inner join locations ls on ls.location_id = t.location_id set t.encounter_location = ls.location
+ed_triage	19	831	724	-107	UPDATE temp_ed_patient SET unknown_patient = unknown_patient(patient_id)
+ed_triage	94	176	70	-106	create index temp_ED_Triage_vi on temp_ED_Triage(visit_id)
+ed_triage	25	229	124	-105	UPDATE temp_ED_Triage t inner join visit v on t.visit_id = v.visit_id set t.ED_Visit_Start_Datetime = v.date_started
+ed_triage	29	675	777	102	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@triage_co
+ed_triage	37	436	345	-91	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@mobility 
+ed_triage	22	146	60	-86	create index temp_ED_Triage_li on temp_ED_Triage(location_id)
+ed_triage	35	157	240	83	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@weight se
+ed_triage	49	171	254	83	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =concept_fr
+ed_triage	93	112	32	-80	create index temp_ed_obs_ei on temp_ed_obs(encounter_id)
+adt_encounters	13	172	93	-79	UPDATE adt_encounters SET creator = encounter_creator_name(encounter_id)
+ed_triage	58	88	25	-63	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@triage_di
+ed_triage	20	143	82	-61	update temp_ED_Triage t inner join temp_ed_patient p on p.patient_id = t.patient_id set t.dossier_id = p.dossier_id, t.z
+ed_triage	12	99	39	-60	create index temp_ED_Triage_ei on temp_ED_Triage(encounter_id)
+ed_triage	18	524	466	-58	UPDATE temp_ed_patient SET zlemr_id = ZLEMR(patient_id)
+mch_status	9	138	90	-48	insert into temp_mch_status (patient_id, mch_program_id, state_id, program_date_enrolled, program_date_completed, status
+ed_triage	31	143	96	-47	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@triage_sc
+mch_status	14	158	112	-46	UPDATE temp_mch_status t SET t.enrollment_location = LOCATION_NAME(location_id)
+ed_triage	95	163	118	-45	update temp_ED_Triage t inner join visit v on v.visit_id = t.visit_id inner join locations ls on ls.location_id = v.loca
+ed_triage	16	61	18	-43	create index temp_ed_patient_pi on temp_ed_patient(patient_id)
+mch_status	12	687	730	43	## Delete test patients DELETE FROM temp_mch_status WHERE patient_id IN ( SELECT a.person_id FROM person_attribute a INN
+ed_triage	47	152	194	42	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@dbp set t
+mch_status	15	194	152	-42	UPDATE temp_mch_status t inner join program_workflow_state pws on pws.program_workflow_state_id = t.state_id SET t.treat
+adt_encounters	18	44	6	-38	create index adt_encounters_vi on adt_encounters(visit_id)
+adt_encounters	11	104	67	-37	insert into adt_encounters (patient_id, encounter_id, visit_id, encounter_datetime, datetime_created, encounter_type, lo
+ed_triage	82	134	97	-37	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id = @wait set
+adt_encounters	16	207	175	-32	UPDATE adt_encounters SET provider = provider(encounter_id)
+ed_triage	56	60	29	-31	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id = @triage_d
+ed_triage	66	5	35	30	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@triage_di
+ed_triage	57	24	0	-24	set @burn = concept_from_mapping(?,?)
+ed_triage	60	1	25	24	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@triage_di
+ed_triage	81	3	20	17	set @wait = concept_from_mapping(?,?)
+ed_triage	32	4	20	16	set @chief_complaint = concept_from_mapping(?,?)
+ed_triage	63	16	0	-16	set @digestive = concept_from_mapping(?,?)
+adt_encounters	17	286	301	15	UPDATE adt_encounters t SET emr_id = patient_identifier(patient_id, @emr_identifier_type)
+ed_triage	28	5	20	15	set @triage_color = concept_from_mapping(?,?)
+ed_triage	76	31	16	-15	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@pregancy_
+adt_encounters	14	19	5	-14	create index adt_encounters_li on adt_encounters(location_id)
+ed_triage	24	3235	3249	14	UPDATE temp_ED_Triage SET loc_registered = loc_registered(patient_id)
+ed_triage	36	2	16	14	set @mobility = concept_from_mapping(?,?)
+ed_triage	34	9	21	12	set @weight = concept_from_mapping(?,?)
+mch_status	11	72	60	-12	CREATE INDEX mch_patient_id ON temp_mch_status(patient_id)
+ed_triage	8	18	8	-10	set @locale = global_property_value(?, @locale)
+ed_triage	65	2	12	10	set @pregancy = concept_from_mapping(?,?)
+ed_triage	89	14	4	-10	create index temp_cons_obs_ei on temp_cons_obs(encounter_id)
+adt_encounters	15	100	91	-9	update adt_encounters t inner join locations ls on ls.location_id = t.location_id set t.encounter_location = ls.location
+adt_encounters	9	0	7	7	drop temporary table if exists adt_encounters
+ed_triage	46	1	8	7	set @dbp = concept_from_mapping(?,?)
+adt_encounters	1	2	8	6	set @locale = ?
+adt_encounters	12	32	26	-6	UPDATE adt_encounters SET encounter_type_name = encounter_type_name_from_id(encounter_type)
+ed_triage	15	18	12	-6	insert into temp_ed_patient(patient_id) select distinct patient_id from temp_ED_Triage
+ed_triage	48	6	0	-6	set @temp = concept_from_mapping(?,?)
+ed_triage	75	0	6	6	set @pregancy_test = concept_from_mapping(?,?)
+ed_triage	84	25	19	-6	update temp_ED_Triage t inner join (select o.encounter_id, group_concat(concept_name(o.value_coded,@locale) order by o.o
+mch_status	8	6	0	-6	CREATE TEMPORARY TABLE temp_mch_status ( patient_state_id INT(11) NOT NULL AUTO_INCREMENT, patient_id INT(11), mch_progr
+adt_encounters	10	5	0	-5	create temporary table adt_encounters ( patient_id int, emr_id varchar(15), encounter_id int, visit_id int, visit_locati
+ed_triage	38	0	5	5	set @rr = concept_from_mapping(?,?)
+ed_triage	51	5	0	-5	set @response = concept_from_mapping(?,?)
+adt_encounters	4	0	4	4	select encounter_type_id into @trf_type_id from encounter_type et where uuid=?
+adt_encounters	7	4	0	-4	select encounter_type_id into @cons_type_id from encounter_type et where uuid=?
+adt_encounters	20	171	167	-4	SELECT emr_id, CONCAT(@partition,?,encounter_id) ?, CONCAT(@partition,?,visit_id) ?, visit_location, encounter_datetime,
+ed_triage	10	5	1	-4	create temporary table temp_ED_Triage ( patient_id int, encounter_id int, date_entered date, user_entered varchar(100), 
+ed_triage	14	4	0	-4	CREATE TEMPORARY TABLE temp_ed_patient ( patient_id int(11), zlemr_id varchar(50), dossier_id varchar(50), loc_registere
+ed_triage	40	17	13	-4	set @o2 = concept_from_mapping(?,?)
+ed_triage	43	197	201	4	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@pulse set
+ed_triage	62	22	26	4	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@triage_di
+ed_triage	77	3	7	4	set @gv = concept_from_mapping(?,?)
+ed_triage	85	3	7	4	set @diagnosis = concept_from_mapping(?, ?)
+ed_triage	91	4	0	-4	drop temporary table if exists temp_ed_obs
+ed_triage	45	197	194	-3	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id = @sbp set 
+ed_triage	74	166	169	3	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@ci set t.
+mch_status	5	5	2	-3	SET @mch_program_id = (SELECT program_id FROM program WHERE uuid = ?)
+mch_status	16	87	90	3	UPDATE temp_mch_status t SET t.outcome = concept_name(outcome_concept_id , @locale)
+adt_encounters	3	0	2	2	SET sql_safe_updates = 0
+adt_encounters	5	0	2	2	select encounter_type_id into @adm_type_id from encounter_type et where uuid=?
+adt_encounters	6	1	3	2	select encounter_type_id into @sort_type_id from encounter_type et where uuid=?
+adt_encounters	19	303	301	-2	update adt_encounters t inner join visit v on v.visit_id = t.visit_id inner join locations ls on ls.location_id = v.loca
+ed_triage	53	5	7	2	set @trauma = concept_from_mapping(?,?)
+ed_triage	61	0	2	2	set @tt = concept_from_mapping(?,?)
+mch_status	2	2	0	-2	SET sql_safe_updates = 0
+mch_status	10	29	31	2	select * from patient_program pp
+adt_encounters	2	1	0	-1	SET @partition = ?
+ed_triage	1	0	1	1	set @locale = ?
+ed_triage	7	0	1	1	SET @partition = ?
+ed_triage	9	0	1	1	drop temporary table if exists temp_ED_Triage
+ed_triage	26	1	2	1	set @queue_status = concept_from_mapping(?,?)
+ed_triage	42	3	2	-1	set @pulse = concept_from_mapping(?,?)
+ed_triage	44	2	1	-1	set @sbp = concept_from_mapping(?,?)
+ed_triage	54	10	11	1	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =concept_fr
+ed_triage	55	1	2	1	set @neuro = concept_from_mapping(?,?)
+ed_triage	59	1	0	-1	set @glucose = concept_from_mapping(?,?)
+ed_triage	67	0	1	1	set @respiratory = concept_from_mapping(?,?)
+ed_triage	71	4	3	-1	set @other = concept_from_mapping(?,?)
+ed_triage	73	2	3	1	set @ci = concept_from_mapping(?,?)
+mch_status	17	94	93	-1	### Final Query SELECT concat(@partition,?,t.patient_state_id) ?, concat(@partition,?,t.mch_program_id) ?, emr_id, enrol
+adt_encounters	8	0	0	0	SELECT ? INTO @emr_identifier_type
+ed_triage	2	0	0	0	SELECT encounter_type_id into @EDTriageEnc from encounter_type where uuid = ?
+ed_triage	3	0	0	0	SELECT encounter_type_id into @consEnc from encounter_type where uuid = ?
+ed_triage	4	0	0	0	SELECT name into @consEncName from encounter_type where uuid = ?
+ed_triage	5	3	3	0	select form_id into @consForm from form where uuid = ?
+ed_triage	6	0	0	0	select form_id into @edNoteForm from form where uuid = ?
+ed_triage	13	0	0	0	DROP TEMPORARY TABLE IF EXISTS temp_ed_patient
+ed_triage	30	1	1	0	set @triage_score = concept_from_mapping(?,?)
+ed_triage	50	0	0	0	set @triage_diagnosis =concept_from_mapping(?,?)
+ed_triage	69	1	1	0	set @pain = concept_from_mapping(?,?)
+ed_triage	79	1	1	0	set @pd = concept_from_mapping(?,?)
+ed_triage	80	1	1	0	update temp_ED_Triage t inner join obs o on o.encounter_id = t.encounter_id and o.voided =0 and o.concept_id =@pd set t.
+ed_triage	83	1	1	0	set @emergency_treatment = concept_from_mapping(?,?)
+ed_triage	87	2	2	0	drop temporary table if exists temp_cons_obs
+ed_triage	88	206	206	0	create temporary table temp_cons_obs select o.obs_id, o.encounter_id, concept_name(o.value_coded,@locale) ?, o.obs_datet
+mch_status	1	0	0	0	set @locale = ?
+mch_status	3	0	0	0	set @partition = ?
+mch_status	4	0	0	0	SET @mch_emr_id = (SELECT patient_identifier_type_id FROM patient_identifier_type WHERE uuid = ?)
+mch_status	6	0	0	0	SET @obgyn_encounter = (SELECT encounter_type_id FROM encounter_type WHERE uuid = ?)
+mch_status	7	0	0	0	## patient DROP TEMPORARY TABLE IF EXISTS temp_mch_status

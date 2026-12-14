@@ -1,0 +1,109 @@
+Statuses:
+  faster: 5
+  same: 51
+  slower: 1
+petl commit: 47490abc231a66fa123756c4be93b3dab8d346dc
+zl-etl commit: 860ba5d3d3900956eef98496ed95686f5b97089b
+petl image: petl:uhm3175-f0a7b172bce9
+full image: zl-etl-full:uhm3175-74ed33642c52
+digest image: zl-etl-digest:uhm3175-6629165eeeb2
+version a: 5.6.51
+version b: 8.4.13
+Variables that differ (name, a, b):
+  back_log	80	151
+  binlog_error_action	IGNORE_ERROR	ABORT_SERVER
+  binlog_format	STATEMENT	ROW
+  binlog_gtid_simple_recovery	OFF	ON
+  character_set_client	utf8	utf8mb3
+  character_set_connection	utf8	utf8mb3
+  character_set_database	utf8	utf8mb3
+  character_set_results	utf8	utf8mb3
+  character_set_server	utf8	utf8mb3
+  character_set_system	utf8	utf8mb3
+  character_sets_dir	/usr/share/mysql/charsets/	/usr/share/mysql-8.4/charsets/
+  collation_connection	utf8_general_ci	utf8mb3_general_ci
+  collation_database	utf8_general_ci	utf8mb3_general_ci
+  collation_server	utf8_general_ci	utf8mb3_general_ci
+  eq_range_index_dive_limit	10	200
+  event_scheduler	OFF	ON
+  explicit_defaults_for_timestamp	OFF	ON
+  general_log_file	/var/lib/mysql/1d0205c91e1d.log	/var/lib/mysql/91fc59398e3c.log
+  have_query_cache	YES	NO
+  host_cache_size	279	0
+  hostname	1d0205c91e1d	91fc59398e3c
+  innodb_adaptive_hash_index	ON	OFF
+  innodb_autoinc_lock_mode	1	2
+  innodb_buffer_pool_dump_at_shutdown	OFF	ON
+  innodb_buffer_pool_instances	8	1
+  innodb_buffer_pool_load_at_startup	OFF	ON
+  innodb_change_buffering	all	none
+  innodb_checksum_algorithm	innodb	crc32
+  innodb_flush_method		fsync
+  innodb_flush_neighbors	1	0
+  innodb_io_capacity	200	10000
+  innodb_io_capacity_max	2000	20000
+  innodb_log_buffer_size	8388608	67108864
+  innodb_max_dirty_pages_pct	75	90.000000
+  innodb_max_dirty_pages_pct_lwm	0	10.000000
+  innodb_open_files	2000	4000
+  innodb_strict_mode	OFF	ON
+  innodb_undo_directory	.	./
+  innodb_undo_tablespaces	0	2
+  innodb_version	5.6.51	8.4.13
+  lc_messages_dir	/usr/share/mysql/	/usr/share/mysql-8.4/
+  local_infile	ON	OFF
+  log_error		stderr
+  max_error_count	64	1024
+  max_length_for_sort_data	1024	4096
+  optimizer_search_depth	62	0
+  optimizer_switch	index_merge=on,index_merge_union=on,index_merge_sort_union=on,index_merge_intersection=on,engine_condition_pushdown=on,index_condition_pushdown=on,mrr=on,mrr_cost_based=on,block_nested_loop=on,batched_key_access=off,materialization=on,semijoin=on,loosescan=on,firstmatch=on,subquery_materialization_cost_based=on,use_index_extensions=on	index_merge=on,index_merge_union=on,index_merge_sort_union=on,index_merge_intersection=on,engine_condition_pushdown=on,index_condition_pushdown=on,mrr=on,mrr_cost_based=on,block_nested_loop=on,batched_key_access=off,materialization=on,semijoin=on,loosescan=on,firstmatch=on,duplicateweedout=on,subquery_materialization_cost_based=on,use_index_extensions=on,condition_fanout_filter=on,derived_merge=on,use_invisible_indexes=off,skip_scan=on,hash_join=on,subquery_to_derived=off,prefer_ordering_index=on,hypergraph_optimizer=off,derived_condition_pushdown=on,hash_set_operations=on
+  optimizer_trace_max_mem_size	16384	1048576
+  performance_schema_accounts_size	100	-1
+  performance_schema_hosts_size	100	-1
+  performance_schema_max_cond_classes	80	150
+  performance_schema_max_cond_instances	3504	-1
+  performance_schema_max_file_classes	50	80
+  performance_schema_max_file_instances	7693	-1
+  performance_schema_max_mutex_classes	200	350
+  performance_schema_max_mutex_instances	15906	-1
+  performance_schema_max_rwlock_classes	40	100
+  performance_schema_max_rwlock_instances	9102	-1
+  performance_schema_max_socket_instances	322	-1
+  performance_schema_max_stage_classes	150	175
+  performance_schema_max_statement_classes	168	220
+  performance_schema_max_table_handles	4000	-1
+  performance_schema_max_table_instances	12500	-1
+  performance_schema_max_thread_classes	50	100
+  performance_schema_max_thread_instances	402	-1
+  performance_schema_setup_actors_size	100	-1
+  performance_schema_setup_objects_size	100	-1
+  performance_schema_users_size	100	-1
+  plugin_dir	/usr/lib/mysql/plugin/	/usr/lib64/mysql/plugin/
+  relay_log		91fc59398e3c-relay-bin
+  relay_log_basename		/var/lib/mysql/91fc59398e3c-relay-bin
+  relay_log_index		/var/lib/mysql/91fc59398e3c-relay-bin.index
+  server_id	0	1
+  server_uuid	7f086ef7-f4f2-11f1-8ac8-0242ac110002	9a5c62c5-f760-11f1-bf57-0242ac110002
+  slave_allow_batching	OFF	ON
+  slave_net_timeout	3600	60
+  slave_parallel_workers	0	4
+  slave_pending_jobs_size_max	16777216	134217728
+  slow_query_log_file	/var/lib/mysql/1d0205c91e1d-slow.log	/var/lib/mysql/91fc59398e3c-slow.log
+  sql_mode	NO_ENGINE_SUBSTITUTION	STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION
+  ssl_ca		ca.pem
+  ssl_cert		server-cert.pem
+  ssl_key		server-key.pem
+  sync_binlog	0	1
+  table_definition_cache	1400	2000
+  table_open_cache	2000	4000
+  table_open_cache_instances	1	16
+  thread_stack	262144	1048576
+  version	5.6.51	8.4.13
+  version_comment	MySQL Community Server (GPL)	MySQL Community Server - GPL
+nproc: 2
+memory: 16381848 kB
+Dates the digests ran on (America/New_York): 2026-12-13
+Seconds per step:
+  digest-a: 1732
+  digest-b: 1212
+  compared: 0
