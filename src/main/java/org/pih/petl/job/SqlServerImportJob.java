@@ -4,32 +4,20 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.microsoft.sqlserver.jdbc.ISQLServerConnection;
 import com.microsoft.sqlserver.jdbc.SQLServerBulkCopy;
 import com.microsoft.sqlserver.jdbc.SQLServerBulkCopyOptions;
-import org.apache.commons.dbutils.DbUtils;
 import org.apache.commons.lang.StringUtils;
-import org.apache.commons.lang.time.StopWatch;
-import org.apache.commons.logging.Log;
-import org.apache.commons.logging.LogFactory;
-import org.pih.petl.ApplicationConfig;
-import org.pih.petl.DockerConnector;
 import org.pih.petl.LogUtils;
 import org.pih.petl.PetlException;
 import org.pih.petl.PhaseTimer;
 import org.pih.petl.SqlUtils;
-import org.pih.petl.api.JobExecution;
 import org.pih.petl.job.config.DataSource;
 import org.pih.petl.job.config.JobConfigReader;
 import org.pih.petl.job.config.TableColumn;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,63 +26,30 @@ import java.util.concurrent.ConcurrentHashMap;
  * PetlJob that can load into SQL Server table
  */
 @Component("sqlserver-bulk-import")
-public class SqlServerImportJob implements PetlJob {
-
-    private final Log log = LogFactory.getLog(getClass());
+public class SqlServerImportJob extends SqlExtractJob {
 
     private final Map<String, Object> stagingMonitors = new ConcurrentHashMap<>();
     private final Map<String, Object> tableMonitors = new ConcurrentHashMap<>();
 
-    @Autowired
-    ApplicationConfig applicationConfig;
-
     /**
-     * @see PetlJob
+     * @see SqlExtractJob
      */
     @Override
-    public void execute(final JobExecution jobExecution) throws Exception {
+    protected void run(ExtractContext ctx, String query) throws Exception {
 
-        log.debug("Executing SqlServerImportJob");
-        PhaseTimer timer = new PhaseTimer();
-        timer.start("setup");
-        JobConfigReader configReader = new JobConfigReader(applicationConfig, jobExecution.getJobConfig());
+        PhaseTimer timer = ctx.getTimer();
+        JobConfigReader configReader = ctx.getConfigReader();
+        DataSource sourceDatasource = ctx.getSourceDatasource();
+        String sourceQuery = query;
 
-        List<String> containersStarted = new ArrayList<>();
         String source = configReader.getString("extract", "datasource");
         int progressIntervalSeconds = configReader.getInt(300, "load", "bulkCopy", "progressIntervalSeconds");
         ImportProgressMonitor progressMonitor = new ImportProgressMonitor(timer, progressIntervalSeconds);
         try {
-            // Get source datasource
-            DataSource sourceDatasource = configReader.getDataSource("extract", "datasource");
-            if (sourceDatasource.startContainerIfNecessary()) {
-                containersStarted.add(sourceDatasource.getContainerName());
-            }
-            String extractConnectionError = sourceDatasource.getConnectionError();
-            if (extractConnectionError != null) {
-                throw new PetlException("Unable to connect to datasource: " + configReader.getString("extract", "datasource") +
-                        " (" + sourceDatasource.describe() + "): " + extractConnectionError);
-            }
-
-            // Get any conditional, and execute against the source datasource.  If this returns false, skip execution
-            String conditional = configReader.getString("extract", "conditional");
-            if (StringUtils.isNotEmpty(conditional)) {
-                if (!sourceDatasource.getBooleanResult(conditional)) {
-                    log.debug("Conditional returned false, skipping");
-                    return;
-                }
-            }
-
-            // Get source query
-            String sourceQuery = configReader.getRequiredFileContents("extract", "query");
-            String sourceContextStatements = configReader.getFileContents("extract", "context");
-            if (sourceContextStatements != null) {
-                sourceQuery = sourceContextStatements + System.lineSeparator() + sourceQuery;
-            }
-
             // Get target datasource
             DataSource targetDatasource = configReader.getDataSource("load", "datasource");
             if (targetDatasource.startContainerIfNecessary()) {
-                containersStarted.add(targetDatasource.getContainerName());
+                ctx.getContainersStarted().add(targetDatasource.getContainerName());
             }
             String loadConnectionError = targetDatasource.getConnectionError();
             if (loadConnectionError != null) {
@@ -269,117 +224,51 @@ public class SqlServerImportJob implements PetlJob {
                     log.info("No previous watermark found, performing full load up to watermark " + newWatermark);
                 }
 
-                    // Get bulk load configuration
-                    int batchSize = configReader.getInt(100, "load", "bulkCopy", "batchSize");
-                    int timeout = configReader.getInt(7200, "load", "bulkCopy", "timeout"); // 2h default
-                    boolean testOnly = configReader.getBoolean(false, "load", "bulkCopy", "testOnly");
+                // Get bulk load configuration
+                int batchSize = configReader.getInt(100, "load", "bulkCopy", "batchSize");
+                int timeout = configReader.getInt(7200, "load", "bulkCopy", "timeout"); // 2h default
+                boolean testOnly = configReader.getBoolean(false, "load", "bulkCopy", "testOnly");
 
-                    try (Connection sourceConnection = sourceDatasource.openConnection()) {
-                        try (Connection targetConnection = targetDatasource.openConnection()) {
+                try (Connection targetConnection = targetDatasource.openConnection()) {
+                    boolean originalTargetAutocommit = targetConnection.getAutoCommit();
+                    try {
+                        targetConnection.setAutoCommit(true);  // We want to commit to target as we go, to query status
 
-                            boolean originalSourceAutoCommit = sourceConnection.getAutoCommit();
-                            boolean originalTargetAutocommit = targetConnection.getAutoCommit();
-
-                            try {
-                                sourceConnection.setAutoCommit(false); // We intend to rollback changes to source after querying DB
-                                targetConnection.setAutoCommit(true);  // We want to commit to target as we go, to query status
-
-                                // Now execute a bulk import
-                                log.debug("Executing import");
-
-                                // Parse the source query into statements
-                                List<String> stmts = SqlUtils.parseSqlIntoStatements(sourceQuery, ";");
-                                log.trace("Parsed extract query into " + stmts.size() + " statements");
-
-                                // Iterate over each statement, and execute.  The final statement is expected to select the data out.
-                                for (Iterator<String> sqlIterator = stmts.iterator(); sqlIterator.hasNext(); ) {
-                                    String sqlStatement = sqlIterator.next();
-                                    Statement statement = null;
-                                    try {
-                                        log.trace("Executing: " + sqlStatement);
-                                        StopWatch sw = new StopWatch();
-                                        sw.start();
-                                        if (sqlIterator.hasNext()) {
-                                            timer.start("extract prep");
-                                            statement = sourceConnection.createStatement();
-                                            statement.execute(sqlStatement);
-                                            log.trace("Statement executed");
-                                        } else {
-                                            log.trace("This is the last statement, treat it as the extraction query");
-
-                                            sqlStatement = SqlUtils.addExtraColumnsToSelect(sqlStatement, extraColumns);
-                                            log.trace("Executing SQL extraction");
-                                            log.trace(sqlStatement);
-
-                                            statement = sourceConnection.prepareStatement(
-                                                    sqlStatement, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY
-                                            );
-                                            if ("mysql".equals(sourceDatasource.getDatabaseType())) {
-                                                statement.setFetchSize(Integer.MIN_VALUE);
-                                            }
-
-                                            ResultSet resultSet = null;
-                                            try {
-                                                timer.start("query to first row");
-                                                resultSet = ((PreparedStatement) statement).executeQuery();
-                                                if (resultSet != null) {
-                                                    if (testOnly) {
-                                                        SqlUtils.testResultSet(resultSet);
-                                                        throw new PetlException("Failed to load to SQL server due to testOnly mode");
-                                                    } else {
-                                                        log.trace("Setting up bulk copy connection");
-                                                        Connection sqlServerConnection = getAsSqlServerConnection(targetConnection);
-                                                        SQLServerBulkCopy bulkCopy = new SQLServerBulkCopy(sqlServerConnection);
-                                                        SQLServerBulkCopyOptions bco = new SQLServerBulkCopyOptions();
-                                                        bco.setKeepIdentity(true);
-                                                        bco.setBatchSize(batchSize);
-                                                        bco.setBulkCopyTimeout(timeout);
-                                                        bulkCopy.setBulkCopyOptions(bco);
-                                                        bulkCopy.setDestinationTableName(tableToBulkInsertInto);
-                                                        log.debug("Starting bulk copy into " + tableToBulkInsertInto + " (batch size: " + batchSize + ", timeout: " + timeout + "s)");
-                                                        timer.start("bulk copy");
-                                                        progressMonitor.setRowCounter(tableToBulkInsertInto, () -> approximateRowCount(targetDatasource, tableToBulkInsertInto));
-                                                        try {
-                                                            bulkCopy.writeToServer(resultSet);
-                                                        }
-                                                        finally {
-                                                            progressMonitor.setRowCounter(null, null);
-                                                        }
-                                                        log.trace("Bulk copy operation completed successfully");
-                                                    }
-                                                } else {
-                                                    throw new PetlException("Invalid SQL extraction, no result set found");
-                                                }
-                                            } finally {
-                                                DbUtils.closeQuietly(resultSet);
-                                            }
-                                        }
-                                        sw.stop();
-                                        log.trace("Statement executed in: " + sw);
-                                    } finally {
-                                        DbUtils.closeQuietly(statement);
-                                    }
-                                }
-                                log.debug("Import Completed Successfully");
-                            } finally {
-                                try {
-                                    sourceConnection.rollback();
-                                } catch (Exception e) {
-                                    log.debug("An error occurred during source connection rollback", e);
-                                }
-                                try {
-                                    sourceConnection.setAutoCommit(originalSourceAutoCommit);
-                                } catch (Exception e) {
-                                    log.debug("An error occurred setting the source connection autocommit", e);
-                                }
-                                try {
-                                    targetConnection.setAutoCommit(originalTargetAutocommit);
-                                } catch (Exception e) {
-                                    log.debug("An error occurred setting the target connection autocommit", e);
-                                }
+                        log.debug("Executing import");
+                        extract(ctx, sourceQuery, q -> SqlUtils.addExtraColumnsToSelect(q, extraColumns), (resultSet, startNanos) -> {
+                            if (testOnly) {
+                                SqlUtils.testResultSet(resultSet);
+                                throw new PetlException("Failed to load to SQL server due to testOnly mode");
                             }
+                            log.trace("Setting up bulk copy connection");
+                            Connection sqlServerConnection = getAsSqlServerConnection(targetConnection);
+                            SQLServerBulkCopy bulkCopy = new SQLServerBulkCopy(sqlServerConnection);
+                            SQLServerBulkCopyOptions bco = new SQLServerBulkCopyOptions();
+                            bco.setKeepIdentity(true);
+                            bco.setBatchSize(batchSize);
+                            bco.setBulkCopyTimeout(timeout);
+                            bulkCopy.setBulkCopyOptions(bco);
+                            bulkCopy.setDestinationTableName(tableToBulkInsertInto);
+                            log.debug("Starting bulk copy into " + tableToBulkInsertInto + " (batch size: " + batchSize + ", timeout: " + timeout + "s)");
+                            timer.start("bulk copy");
+                            progressMonitor.setRowCounter(tableToBulkInsertInto, () -> approximateRowCount(targetDatasource, tableToBulkInsertInto));
+                            try {
+                                bulkCopy.writeToServer(resultSet);
+                            }
+                            finally {
+                                progressMonitor.setRowCounter(null, null);
+                            }
+                            log.trace("Bulk copy operation completed successfully");
+                        });
+                        log.debug("Import Completed Successfully");
+                    } finally {
+                        try {
+                            targetConnection.setAutoCommit(originalTargetAutocommit);
+                        } catch (Exception e) {
+                            log.debug("An error occurred setting the target connection autocommit", e);
                         }
                     }
+                }
 
                 Integer rowsImported = null;
                 if (usePartitioning) {
@@ -407,16 +296,21 @@ public class SqlServerImportJob implements PetlJob {
                 log.info(importSummary(source, targetTable, usePartitioning ? partitionValue : null, rowsImported, timer));
             }
         }
-        catch (Exception e) {
-            String phase = timer.getCurrentPhase();
-            timer.stop();
-            log.info("Import from " + source + " failed during " + phase + " [" + timer + "]");
-            throw e;
-        }
         finally {
             progressMonitor.close();
-            DockerConnector.stopContainers(containersStarted);
         }
+    }
+
+    /**
+     * Logs the failure with the phase it happened in, then rethrows
+     */
+    @Override
+    protected void onFailure(ExtractContext ctx, Exception e) throws Exception {
+        PhaseTimer timer = ctx.getTimer();
+        String phase = timer.getCurrentPhase();
+        timer.stop();
+        log.info("Import from " + ctx.getConfigReader().getString("extract", "datasource") + " failed during " + phase + " [" + timer + "]");
+        throw e;
     }
 
     /**

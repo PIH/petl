@@ -1,0 +1,5 @@
+type: "sql-extract-digest"
+configuration:
+  extract:
+    datasource: "mysql-testcontainer.yml"
+    query: "query.sql"

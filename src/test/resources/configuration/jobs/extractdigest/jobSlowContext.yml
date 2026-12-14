@@ -1,0 +1,7 @@
+type: "sql-extract-digest"
+configuration:
+  label: "slow-context"
+  extract:
+    datasource: "mysql-testcontainer.yml"
+    context: "slowContext.sql"
+    query: "query.sql"

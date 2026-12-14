@@ -1,0 +1,7 @@
+type: "sql-extract-digest"
+configuration:
+  label: "encounter-types"
+  extract:
+    datasource: "mysql-testcontainer.yml"
+    context: "context.sql"
+    query: "query.sql"

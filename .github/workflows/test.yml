@@ -27,3 +27,6 @@ jobs:
 
     - name: Run tests
       run: mvn -B test --file pom.xml
+
+    - name: Run tests against MySQL 8.4
+      run: mvn -B test --file pom.xml -Dpetl.test.mysql.version=8.4

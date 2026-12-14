@@ -1,0 +1,7 @@
+type: "sql-extract-digest"
+configuration:
+  label: "bad-conditional"
+  extract:
+    datasource: "mysql-testcontainer.yml"
+    query: "query.sql"
+    conditional: "SELECT FROM nowhere WHERE name = 'Jean';"

@@ -1,0 +1,6 @@
+type: "sql-extract-digest"
+configuration:
+  label: "bad-query"
+  extract:
+    datasource: "mysql-testcontainer.yml"
+    query: "badQuery.sql"

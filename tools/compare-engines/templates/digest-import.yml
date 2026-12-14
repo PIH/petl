@@ -1,0 +1,15 @@
+# The head of the job that replaces an ETL's import template in the digest image (the template named by
+# import_template in etl/<etl>.conf). The image build appends the ETL's own `extract:` section to it, so the
+# digest runs exactly the extract production runs, with the same parameters:
+
+# ${tableName}
+# ${siteName}
+# ${partitionNum}
+# ${conditional} (zl-etl only)
+
+# It logs a digest of the rows (count, checksums, times) instead of loading them. There is no load section.
+
+type: "sql-extract-digest"
+description: "Digesting ${tableName} from ${siteName}"
+configuration:
+  label: "${tableName}"
