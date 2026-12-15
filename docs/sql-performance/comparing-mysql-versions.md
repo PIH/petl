@@ -123,8 +123,8 @@ COPIES=/big-disk/copies
 for site in hinche lacolline; do
     # EDIT: the running source container of each site
     case "$site" in
-        hinche) src=<source container of hinche> ;;
-        lacolline) src=<source container of lacolline> ;;
+        hinche) src="EDIT-source-container-for-hinche" ;;
+        lacolline) src="EDIT-source-container-for-lacolline" ;;
     esac
     openmrs-utils copy-mysql --from="$src" --name="$site-mysql56" --port=13306 \
         --image=mysql:5.6 --data-dir="$COPIES/$site-mysql56" --password-file="work/pw/$site-56" --replace
