@@ -346,7 +346,20 @@ test_ctrl_c_stops_the_batch() {
     ( echo "$BASHPID" > "$STUB_LOG.batchpid"; STUB_INT=1 batch_command "$PLAN" --refs=main ) > /dev/null 2>&1 || status=$?
     assert_equals 130 "$status"
     assert_equals 1 "$(digest_count)"
+    assert_contains "$(cat "$COMPARE_ENGINES_HOME"/results/batch-*.summary)" "interrupted"
     assert_not_contains "$(cat "$STUB_LOG")" "127.0.0.2"
+}
+
+test_an_existing_build_is_reused_without_building() {
+    fresh_home
+    two_servers
+    make_build sl-etl main master
+    : > "$WORK/builds.log"
+    local out
+    out=$(batch_run "$PLAN" --refs=main) || fail "exit $?: $out"
+    [ ! -s "$WORK/builds.log" ] || fail "built again: $(cat "$WORK/builds.log")"
+    assert_not_contains "$(cat "$STUB_LOG")" "docker build"
+    assert_contains "$(cat "$COMPARE_ENGINES_HOME"/results/batch-*.summary)" "build sl-etl main: existing; digest main-mysql56: ok"
 }
 
 test_a_missing_password_file_exits_2_before_any_step() {

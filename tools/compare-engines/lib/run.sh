@@ -537,13 +537,14 @@ read_password() {
 
 # Installs the traps that remove the password-bearing config and half-written files however a run ends.
 # INT and TERM must also end the run: otherwise bash would carry on and start the next step.
+# RUN_INTERRUPT_HOOK, if set, names a command run first on INT or TERM (batch records the interruption).
 install_run_traps() {
     DS_CONFIG=
     DS_TSV_TMP=
     DS_STEP_TMP=()
     trap cleanup_run EXIT
-    trap 'cleanup_run; exit 130' INT
-    trap 'cleanup_run; exit 143' TERM
+    trap '${RUN_INTERRUPT_HOOK:-:}; cleanup_run; exit 130' INT
+    trap '${RUN_INTERRUPT_HOOK:-:}; cleanup_run; exit 143' TERM
 }
 
 # True when a label is safe as a directory name.

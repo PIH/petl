@@ -231,9 +231,14 @@ diff_outcome() { # <label a> <label b>
     echo "diff $1-vs-$2: $(awk '/^Statuses:/ { on = 1; next } on && /^  / { sub(/^  /, ""); sub(/: /, ":"); printf "%s%s", sep, $0; sep = " "; next } { on = 0 }' "$file")"
 }
 
-batch_interrupted() {
+# Records an interruption in the summary. Also run by run_digest's own INT and TERM traps.
+batch_note_interrupt() {
     BATCH_CUR="$BATCH_CUR; interrupted"
     write_batch_summary
+}
+
+batch_interrupted() {
+    batch_note_interrupt
     cleanup_run
     exit 130
 }
@@ -259,6 +264,7 @@ run_batch_steps() {
     BATCH_LINES=() BATCH_CUR=
     BATCH_DEFAULT_PWFILE=$RUN_PASSWORD_FILE
     RUN_FRESH=yes   # each digest is redone, and only that label's own results are moved aside
+    RUN_INTERRUPT_HOOK=batch_note_interrupt
     install_batch_traps
     write_batch_summary
 
@@ -283,8 +289,13 @@ run_batch_steps() {
         case "${STEP_KIND[i]}" in
             build)
                 rc=0
-                make_build "$etl" "${STEP_A[i]}" "$RUN_PETL_REF" || rc=$?
-                outcome="build $etl ${STEP_A[i]}: $([ "$rc" -eq 0 ] && echo ok || echo failed)"
+                # a recorded build is used as it is (see use_build): every site digests the same commit
+                if [ -f "$(build_file "$etl" "${STEP_A[i]}" "$RUN_PETL_REF")" ]; then
+                    outcome="build $etl ${STEP_A[i]}: existing"
+                else
+                    make_build "$etl" "${STEP_A[i]}" "$RUN_PETL_REF" || rc=$?
+                    outcome="build $etl ${STEP_A[i]}: $([ "$rc" -eq 0 ] && echo ok || echo failed)"
+                fi
                 [ "$rc" -eq 0 ] || failed_builds="$failed_builds$etl/${STEP_A[i]} " ;;
             digest)
                 pw=${PLAN_PWFILE[${STEP_PLAN[i]}]}
