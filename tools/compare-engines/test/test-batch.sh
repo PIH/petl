@@ -327,16 +327,65 @@ test_multi_site_builds_once_and_groups_by_site() {
     assert_equals 2 "$(wc -l < "$WORK/builds.log")"
 }
 
+# Makes now_epoch return the given times ("YYYY-MM-DD HH:MM"), one per call, then the last one forever
+fake_clock() { # <time>...
+    printf '%s\n' "$@" > "$WORK/clock"
+    now_epoch() {
+        local t
+        t=$(head -n 1 "$WORK/clock")
+        [ "$(wc -l < "$WORK/clock")" -le 1 ] || sed -i 1d "$WORK/clock"
+        date -d "$t" +%s
+    }
+}
+real_clock() { now_epoch() { date +%s; }; }
+
 test_stop_at_stops_before_the_next_digest() {
     fresh_home
     two_site_plan
+    # before the deadline when batch starts, past it by the first digest
+    fake_clock "2026-12-11 08:00" "2026-12-11 23:00"
     local out status=0 summary
-    out=$(batch_run "$PLAN" --refs=main --stop-at=00:00) || status=$?
+    out=$(batch_run "$PLAN" --refs=main --stop-at=12:00) || status=$?
+    real_clock
     assert_equals 3 "$status"
     assert_equals 0 "$(digest_count)"
     summary=$(cat "$COMPARE_ENGINES_HOME"/results/batch-*.summary)
     assert_contains "$summary" "stopped at"
     assert_not_contains "$summary" "wellbody:"
+}
+
+test_a_past_stop_at_exits_2_before_any_step() {
+    fresh_home
+    two_site_plan
+    fake_clock "2026-12-11 12:00"
+    local out status=0
+    out=$(batch_run "$PLAN" --refs=main --stop-at=08:00) || status=$?
+    assert_equals 2 "$status"
+    assert_contains "$out" "--stop-at=08:00 has already passed"
+    [ ! -e "$WORK/builds.log" ] || fail "a build ran"
+    assert_equals 0 "$(digest_count)"
+    status=0
+    out=$(batch_run "$PLAN" --refs=main --stop-at=08:00 --dry-run) || status=$?
+    real_clock
+    assert_equals 2 "$status"
+}
+
+test_cross_side_diffs_need_allow_different_data() {
+    fresh_home
+    printf 'sl-etl kgh mysql56 127.0.0.1:3306:c1\nsl-etl kgh mysql84 127.0.0.1:3307:c2\n' > "$PLAN"
+    local out status=0 summary
+    # the server on port 3307 holds a different number of obs
+    out=$(STUB_OBS_3307=31 batch_run "$PLAN" --refs=main,1.28.0) || status=$?
+    assert_equals 1 "$status"
+    assert_contains "$out" "different data"
+    summary=$(cat "$COMPARE_ENGINES_HOME"/results/batch-*.summary)
+    assert_contains "$summary" "diff main-mysql56-vs-main-mysql84: failed"
+    fresh_home
+    status=0
+    out=$(STUB_OBS_3307=31 batch_run "$PLAN" --refs=main,1.28.0 --allow-different-data) || status=$?
+    assert_equals 0 "$status"
+    [ -f "$SL_RESULTS/kgh/diffs/main-mysql56-vs-main-mysql84/summary.txt" ] || fail "no cross-side diff: $out"
+    [ -f "$SL_RESULTS/kgh/diffs/1.28.0-mysql56-vs-main-mysql56/summary.txt" ] || fail "no cross-ref diff"
 }
 
 test_ctrl_c_stops_the_batch() {

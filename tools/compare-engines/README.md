@@ -202,7 +202,7 @@ geometry and hierarchyid columns are left out.
 
 ```
 compare-engines batch plan.txt [--refs=r1,r2] [--stop-at=HH:MM] [--jobs=JOB,...] [--petl-ref=REF] \
-    [--user=U] [--password-file=F] [--dry-run]
+    [--user=U] [--password-file=F] [--allow-different-data] [--dry-run]
 ```
 
 Digests and diffs many sites in one run. The servers are made beforehand (for MySQL versions, with
@@ -225,16 +225,21 @@ site, in plan order, it:
 2. digests every ref on every server, ref by ref, under the label `<ref key>-<side>` (with `+petl-<ref>`
    and `-jobs-...` added as for `digest`), always redoing the digest;
 3. diffs each ref between the site's first side and each other side;
-4. diffs the first ref against each other ref on the first side.
+4. diffs each other ref (as A) against the first ref (as B) on the first side, so `slower` means the first
+   ref took more than twice as long as the other, and `only-b` a job only the first ref has.
 
-`--dry-run` prints these steps and runs nothing. A failed step ends its site, not the batch; a failed
+Like `diff`, the diffs in step 3 (between two servers) are refused when the two digests were made on
+different data (rows in `person`, `encounter` or `obs`), and `--allow-different-data` lets them go ahead;
+the diffs in step 4 are on one server and never need it. Make the servers from the same data to begin with
+(see the runbook). A `--stop-at` that has already passed today exits 2 before any step. `--dry-run`
+prints these steps and runs nothing. A failed step ends its site, not the batch; a failed
 build fails every site that needs it.
 
 `work/results/batch-<YYYYmmdd-HHMM>.summary` is written before every step, so a killed run shows where it
 was. It has one line per site (`<etl> <site>: <step outcome>; ...`, a diff's outcome being its counts per
 status), then the site in progress, if any.
 
-Exit status: 0 when every site finished, 1 when any failed, 2 for a bad plan or option (nothing was run),
+Exit status: 0 when every site finished, 1 when any failed, 2 for a bad plan or option, or a `--stop-at` already passed (nothing was run),
 3 when stopped at `--stop-at` (the rest were not run), 130 on Ctrl-C, after the usual cleanup and a note
 in the summary.
 

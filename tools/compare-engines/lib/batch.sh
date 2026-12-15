@@ -94,7 +94,8 @@ batch_label() { # <ref> <side>
 # STEP_B[], from the plan and BATCH_REFS (comma-separated, or empty for each ETL's default_ref):
 #   build:  A = ref
 #   digest: A = label, B = ref, STEP_PLAN[] = the plan index of the server
-#   diff:   A and B = the labels to diff (the site's results directory is found from the ETL and site)
+#   diff:   A and B = the labels to diff (the site's results directory is found from the ETL and site);
+#           STEP_PLAN[] = cross for a diff between two servers, which --allow-different-data covers
 # Per site: build each ref (once per ETL); digest every ref on every server, ref by ref; diff each ref
 # between the site's first side and each other side; then diff the first ref against each other ref on the
 # first side. Returns 1, saying why, for a bad ref.
@@ -135,7 +136,7 @@ build_batch_steps() {
         for ref in "${refs[@]}"; do
             for j in "${indexes[@]:1}"; do
                 STEP_KIND+=(diff) STEP_ETL+=("$etl") STEP_SITE+=("$site")
-                STEP_A+=("$(batch_label "$ref" "$side1")") STEP_B+=("$(batch_label "$ref" "${PLAN_SIDE[j]}")") STEP_PLAN+=("")
+                STEP_A+=("$(batch_label "$ref" "$side1")") STEP_B+=("$(batch_label "$ref" "${PLAN_SIDE[j]}")") STEP_PLAN+=(cross)
             done
         done
         for other in "${refs[@]:1}"; do
@@ -171,12 +172,15 @@ check_batch_refs() {
 }
 
 # batch <plan file> [--refs=r1,r2] [--stop-at=HH:MM] [--jobs=JOB,...] [--petl-ref=REF] [--user=U]
-#   [--password-file=F] [--dry-run]
-# Without --refs each ETL's default_ref is used. The whole plan and the options are checked before
-# anything is printed or run; a bad one exits 2.
+#   [--password-file=F] [--allow-different-data] [--dry-run]
+# Without --refs each ETL's default_ref is used. --allow-different-data lets the diffs between a site's
+# servers go ahead when their data differs (ref-vs-ref diffs on one server never need it). The whole plan
+# and the options are checked before anything is printed or run; a bad one, or a --stop-at already
+# past, exits 2.
 batch_command() {
     local plan=${1:-} arg rc dry_run=no
-    [ -n "$plan" ] && [[ "$plan" != --* ]] || { echo "usage: compare-engines batch <plan file> [--refs=r1,r2] [--stop-at=HH:MM] [--jobs=JOB,...] [--petl-ref=REF] [--user=U] [--password-file=F] [--dry-run]" >&2; return 2; }
+    BATCH_ALLOW_DIFFERENT=no
+    [ -n "$plan" ] && [[ "$plan" != --* ]] || { echo "usage: compare-engines batch <plan file> [--refs=r1,r2] [--stop-at=HH:MM] [--jobs=JOB,...] [--petl-ref=REF] [--user=U] [--password-file=F] [--allow-different-data] [--dry-run]" >&2; return 2; }
     shift
     reset_shared_args
     BATCH_REFS=
@@ -184,6 +188,7 @@ batch_command() {
         case "$arg" in
             --refs=*) BATCH_REFS=${arg#--refs=} ;;
             --dry-run) dry_run=yes ;;
+            --allow-different-data) BATCH_ALLOW_DIFFERENT=yes ;;
             --etl-ref=*) echo "batch: use --refs, not --etl-ref" >&2; return 2 ;;
             *)
                 rc=0
@@ -195,6 +200,10 @@ batch_command() {
     check_batch_refs || return 2
     read_batch_plan "$plan" || return 2
     finish_shared_args batch "${PLAN_ETL[0]}" || return 2
+    if [ -n "$RUN_DEADLINE" ] && [ "$(now_epoch)" -ge "$RUN_DEADLINE" ]; then
+        echo "batch: --stop-at=$RUN_STOP_AT has already passed today: nothing was run" >&2
+        return 2
+    fi
     build_batch_steps || return 2
     check_batch_password_files "$dry_run" || return 2
     if [ "$dry_run" = yes ]; then
@@ -252,7 +261,7 @@ install_batch_traps() {
 # that --stop-at ends the batch. A failed build fails every site that needs that ETL and ref. Returns 0 if
 # every site finished, 1 if any failed, 3 if stopped at --stop-at.
 run_batch_steps() {
-    local i j rc status=0 stopped=no key cur_key= site_failed=no failed_builds=" " etl site pw outcome
+    local i j rc status=0 stopped=no allow key cur_key= site_failed=no failed_builds=" " etl site pw outcome
     local home="${COMPARE_ENGINES_HOME:-./work}" stamp n=1
     stamp=$(date +%Y%m%d-%H%M)
     BATCH_SUMMARY="$home/results/batch-$stamp.summary"
@@ -312,7 +321,10 @@ run_batch_steps() {
             diff)
                 rc=0
                 load_site "$etl" "$site" > /dev/null || rc=1
-                [ "$rc" -ne 0 ] || run_diff "${STEP_A[i]}" "${STEP_B[i]}" no || rc=$?
+                # only the diffs between servers can meet different data (ref-vs-ref ones are on one server)
+                allow=no
+                [ "${STEP_PLAN[i]}" != cross ] || allow=$BATCH_ALLOW_DIFFERENT
+                [ "$rc" -ne 0 ] || run_diff "${STEP_A[i]}" "${STEP_B[i]}" "$allow" || rc=$?
                 if [ "$rc" -eq 0 ]; then outcome=$(diff_outcome "${STEP_A[i]}" "${STEP_B[i]}"); else outcome="diff ${STEP_A[i]}-vs-${STEP_B[i]}: failed"; fi ;;
         esac
         if [[ "$BATCH_CUR" == *: ]]; then BATCH_CUR="$BATCH_CUR $outcome"; else BATCH_CUR="$BATCH_CUR; $outcome"; fi
