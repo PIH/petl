@@ -7,6 +7,7 @@
 #   compare-engines compare <etl> <site> --a=host:port[:container] --b=host:port[:container]
 #       [--label-a=L] [--label-b=L] and digest's other options   (a digest on each, then their diff)
 #   compare-engines full <etl> <site> --a=... --b=...   (compare's options, but not --jobs or the labels)
+#   compare-engines batch <plan file> [--refs=r1,r2] [--dry-run] and digest's other options   (a plan of servers)
 set -euo pipefail
 
 TOOL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -20,6 +21,8 @@ export COMPARE_ENGINES_HOME="${COMPARE_ENGINES_HOME:-$TOOL_DIR/work}"
 . "$TOOL_DIR/lib/results.sh"
 # shellcheck source=lib/run.sh
 . "$TOOL_DIR/lib/run.sh"
+# shellcheck source=lib/batch.sh
+. "$TOOL_DIR/lib/batch.sh"
 # shellcheck source=lib/full.sh
 . "$TOOL_DIR/lib/full.sh"
 
@@ -32,5 +35,6 @@ case "$command" in
     diff) diff_command "$@" ;;
     compare) compare_command "$@" ;;
     full) full_command "$@" ;;
-    *) echo "usage: compare-engines build|digest|diff|compare|full ..." >&2; exit 2 ;;
+    batch) batch_command "$@" ;;
+    *) echo "usage: compare-engines build|digest|diff|compare|full|batch ..." >&2; exit 2 ;;
 esac
