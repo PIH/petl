@@ -198,6 +198,46 @@ row of the same column is not seen (`compare`'s per-row digest is what catches t
 image and xml columns are cast before they are checksummed, so they are compared too. geography,
 geometry and hierarchyid columns are left out.
 
+## Batch
+
+```
+compare-engines batch plan.txt [--refs=r1,r2] [--stop-at=HH:MM] [--jobs=JOB,...] [--petl-ref=REF] \
+    [--user=U] [--password-file=F] [--dry-run]
+```
+
+Digests and diffs many sites in one run. The servers are made beforehand (for MySQL versions, with
+[`openmrs-utils copy-mysql`](https://github.com/PIH/openmrs-contrib-distro-tools/blob/main/docs/utilities.md));
+the runbook, [Comparing ETLs across MySQL servers](../../docs/sql-performance/comparing-mysql-versions.md),
+covers making and removing them. The plan has one server per line, `#` starts a comment:
+
+```
+<etl> <site> <side> <host:port[:container]> [password file]
+```
+
+The side names the server in the labels (letters, digits, `.`, `_`, `+` and `-`). The password file defaults
+to `--password-file`. Every ETL, site, side and server is checked before anything runs, and a site needs at
+least two servers. `batch` cannot tell a source from a copy, so give it copies only.
+
+`--refs` lists the ETL versions to digest on every server (default: each ETL's `default_ref`). For each
+site, in plan order, it:
+
+1. builds each ref (once per ETL; a ref with a recorded build uses it as it is);
+2. digests every ref on every server, ref by ref, under the label `<ref key>-<side>` (with `+petl-<ref>`
+   and `-jobs-...` added as for `digest`), always redoing the digest;
+3. diffs each ref between the site's first side and each other side;
+4. diffs the first ref against each other ref on the first side.
+
+`--dry-run` prints these steps and runs nothing. A failed step ends its site, not the batch; a failed
+build fails every site that needs it.
+
+`work/results/batch-<YYYYmmdd-HHMM>.summary` is written before every step, so a killed run shows where it
+was. It has one line per site (`<etl> <site>: <step outcome>; ...`, a diff's outcome being its counts per
+status), then the site in progress, if any.
+
+Exit status: 0 when every site finished, 1 when any failed, 2 for a bad plan or option (nothing was run),
+3 when stopped at `--stop-at` (the rest were not run), 130 on Ctrl-C, after the usual cleanup and a note
+in the summary.
+
 ## What the statuses mean
 
 Each line of `compare.tsv` has a status:

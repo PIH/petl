@@ -22,6 +22,9 @@ SQL text. Its README covers building, digests, diffs and the options. In outline
 
 Start with small sites (minutes each), then the biggest, which shows per-row costs.
 
+To compare MySQL versions across several sites, with the copies made for you, follow
+[comparing-mysql-versions.md](comparing-mysql-versions.md).
+
 ## Make the comparison fair
 
 Each of these made one side look worse than it is, at some point in the 5.6 → 8.4 work:
