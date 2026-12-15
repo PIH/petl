@@ -17,16 +17,20 @@ output and its two ways of copying (MySQL Shell for 5.7 and later, `mysqldump` f
 
 ## 2. Make both sides as copies
 
-Make two copies of each site's source, one on each version, and digest only the copies:
+Make two copies of each site's source, one on each version, and digest only the copies. Give each a
+`--data-dir` on a disk with room (section 4); the default is `<name>-data` in the current directory.
 
 ```
 export MYSQL_PASSWORD=...     # the source's root password
 mkdir -p work/pw
-openmrs-utils copy-mysql --from=<source container> --name=site1-mysql56 --port=13306 \
-    --image=mysql:5.6 --password-file=work/pw/site1-56
-openmrs-utils copy-mysql --from=<source container> --name=site1-mysql84 --port=23306 \
-    --image=mysql:8.4 --password-file=work/pw/site1-84
+openmrs-utils copy-mysql --from=<source container> --name=hinche-mysql56 --port=13306 \
+    --image=mysql:5.6 --data-dir=/big-disk/copies/hinche-mysql56 --password-file=work/pw/hinche-56
+openmrs-utils copy-mysql --from=<source container> --name=hinche-mysql84 --port=23306 \
+    --image=mysql:8.4 --data-dir=/big-disk/copies/hinche-mysql84 --password-file=work/pw/hinche-84
 ```
+
+The `mysql:5.6` copy needs no options file only because the sources are MySQL 5.6: `copy-mysql` refuses an
+image of any other major version than the source's, except 8.4, unless given `--options-file`.
 
 Each prints `copied ... in <s>s` and leaves the copy running on `127.0.0.1:<port>`, with its root password
 in the password file. Never make the source itself one of the sides:
@@ -44,20 +48,19 @@ while copying. The copy reads the source while the restore replaces it.
 ## 4. Disk
 
 Each copy takes about twice its site's data: the data directory, and the dump kept beside it while the
-copy is made. Check `df` for the directory you give `--data-dir` (default: `<name>-data` in the current
-directory) before you start. If the host cannot hold every copy at once, use section 8.
+copy is made. Check `df` for the disk you give `--data-dir` before you start. If the host cannot hold every copy at once, use section 8.
 
 ## 5. Write the plan and run it
 
 One server per line: `<etl> <site> <side> <host:port[:container]> [password file]`. The side names the
-server in the labels. A plan for two sites:
+server in the labels. A plan for two sites (zl-etl's `hinche` and `lacolline`):
 
 ```
 # etl   site   side      server                         password file
-zl-etl  site1  mysql5.6  127.0.0.1:13306:site1-mysql56  work/pw/site1-56
-zl-etl  site1  mysql8.4  127.0.0.1:23306:site1-mysql84  work/pw/site1-84
-zl-etl  site2  mysql5.6  127.0.0.1:13307:site2-mysql56  work/pw/site2-56
-zl-etl  site2  mysql8.4  127.0.0.1:23307:site2-mysql84  work/pw/site2-84
+zl-etl  hinche    mysql5.6  127.0.0.1:13306:hinche-mysql56    work/pw/hinche-56
+zl-etl  hinche    mysql8.4  127.0.0.1:23306:hinche-mysql84    work/pw/hinche-84
+zl-etl  lacolline mysql5.6  127.0.0.1:13307:lacolline-mysql56 work/pw/lacolline-56
+zl-etl  lacolline mysql8.4  127.0.0.1:23307:lacolline-mysql84 work/pw/lacolline-84
 ```
 
 The site names are the ones in `etl/<etl>.conf` (PETL's names, not always the database's). With the
@@ -73,6 +76,9 @@ tools/compare-engines/compare-engines batch plan.txt [--refs=main,1.28.0] [--sto
 
 The README's [Batch](../../tools/compare-engines/README.md#batch) section has the options and the step
 order. A failed site does not stop the others; Ctrl-C stops the batch, cleans up and exits 130.
+
+There is no resume: running `batch` again redoes every digest in its plan. After a killed or stopped run,
+trim the plan to the sites that are left.
 
 ## 6. Read the results
 
@@ -92,11 +98,14 @@ ETL's SQL or in PETL. `slower` and `faster` are the other time-based statuses; t
 
 ## 7. Remove the copies
 
+Use the `--data-dir` you gave each copy:
+
 ```
-docker rm -f site1-mysql56 site1-mysql84
-docker run --rm -v "$PWD/site1-mysql56-data:/t" alpine find /t -mindepth 1 -delete
-rmdir site1-mysql56-data       # and the same for site1-mysql84-data
-rm -f work/pw/site1-56 work/pw/site1-84
+docker rm -f hinche-mysql56 hinche-mysql84
+for d in /big-disk/copies/hinche-mysql56 /big-disk/copies/hinche-mysql84; do
+    docker run --rm -v "$d:/t" alpine find /t -mindepth 1 -delete && rmdir "$d"
+done
+rm -f work/pw/hinche-56 work/pw/hinche-84
 ```
 
 A data directory belongs to the container's `mysql` user, so a plain `rm -r` may need `sudo`. The
@@ -105,26 +114,30 @@ throwaway container above removes its contents without it.
 ## 8. A host without room for every copy
 
 Do one site at a time: make its two copies, run a one-site plan, remove the copies. Sites are
-independent, so this loses nothing but the single summary file (there is one per run).
+independent, so this loses nothing but a single summary file (each run writes its own).
 
 ```
 export MYSQL_PASSWORD=...
 mkdir -p work/pw
-for site in site1 site2 site3; do
-    # <source container for $site>: the running container that holds it
-    src=<source container for $site>
+COPIES=/big-disk/copies
+for site in hinche lacolline; do
+    # EDIT: the running source container of each site
+    case "$site" in
+        hinche) src=<source container of hinche> ;;
+        lacolline) src=<source container of lacolline> ;;
+    esac
     openmrs-utils copy-mysql --from="$src" --name="$site-mysql56" --port=13306 \
-        --image=mysql:5.6 --password-file="work/pw/$site-56" --replace
+        --image=mysql:5.6 --data-dir="$COPIES/$site-mysql56" --password-file="work/pw/$site-56" --replace
     openmrs-utils copy-mysql --from="$src" --name="$site-mysql84" --port=23306 \
-        --image=mysql:8.4 --password-file="work/pw/$site-84" --replace
+        --image=mysql:8.4 --data-dir="$COPIES/$site-mysql84" --password-file="work/pw/$site-84" --replace
     cat > "work/plan-$site.txt" <<PLAN
 zl-etl $site mysql5.6 127.0.0.1:13306:$site-mysql56 work/pw/$site-56
 zl-etl $site mysql8.4 127.0.0.1:23306:$site-mysql84 work/pw/$site-84
 PLAN
     tools/compare-engines/compare-engines batch "work/plan-$site.txt"
     docker rm -f "$site-mysql56" "$site-mysql84"
-    for d in "$site-mysql56-data" "$site-mysql84-data"; do
-        docker run --rm -v "$PWD/$d:/t" alpine find /t -mindepth 1 -delete && rmdir "$d"
+    for d in "$COPIES/$site-mysql56" "$COPIES/$site-mysql84"; do
+        docker run --rm -v "$d:/t" alpine find /t -mindepth 1 -delete && rmdir "$d"
     done
     rm -f "work/pw/$site-56" "work/pw/$site-84"
 done
