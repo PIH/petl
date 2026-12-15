@@ -20,7 +20,7 @@ export COMPARE_ENGINES_HOME="$WORK/home"
 export STUB_LOG="$WORK/stub.log"
 mkdir -p "$WORK/bin"
 export PATH="$WORK/bin:$PATH"
-RESULTS="$COMPARE_ENGINES_HOME/results/zl-etl/zl-central/mysql-a-vs-localhost-3307"
+RESULTS="$COMPARE_ENGINES_HOME/results/zl-etl/zl-central/full/mysql-a-vs-localhost-3307"
 
 cat > "$WORK/bin/docker" <<'STUB'
 #!/bin/sh
@@ -88,8 +88,9 @@ chmod +x "$WORK/bin/docker" "$WORK/bin/git" "$WORK/bin/timeout"
 fresh_home() {
     rm -rf "$COMPARE_ENGINES_HOME" "$STUB_LOG" "$STUB_LOG".*
     mkdir -p "$COMPARE_ENGINES_HOME/src/petl" "$COMPARE_ENGINES_HOME/src/zl-etl"
-    printf 'PETL_BASE_IMAGE=petl:uhm3175-aaaaaaaaaaaa\nFULL_IMAGE=zl-etl-full:uhm3175-bbbbbbbbbbbb\nDIGEST_IMAGE=zl-etl-digest:uhm3175-cccccccccccc\n' \
-        > "$COMPARE_ENGINES_HOME/images-zl-etl.env"
+    mkdir -p "$COMPARE_ENGINES_HOME/builds/zl-etl"
+    printf 'ETL_REF=main\nETL_COMMIT=c1\nPETL_REF=master\nPETL_COMMIT=p1\nPETL_BASE_IMAGE=petl:uhm3175-aaaaaaaaaaaa\nFULL_IMAGE=zl-etl-full:uhm3175-bbbbbbbbbbbb\nDIGEST_IMAGE=zl-etl-digest:uhm3175-cccccccccccc\n' \
+        > "$COMPARE_ENGINES_HOME/builds/zl-etl/main.env"
     echo 's3cret"pw' > "$WORK/pw"
     today_ymd() { echo 2026-12-11; }
     sleep() { :; }
@@ -106,6 +107,22 @@ test_full_refuses_jobs() {
     assert_equals 2 "$status"
     assert_contains "$out" "full: --jobs is for compare only"
     assert_not_contains "$(cat "$STUB_LOG" 2>/dev/null)" "docker run"
+}
+
+test_full_refuses_labels() {
+    fresh_home
+    local out status=0
+    out=$(run --label-a=x 2>&1) || status=$?
+    assert_equals 2 "$status"
+    assert_contains "$out" "full: --label-a and --label-b are for compare only"
+}
+
+test_full_uses_the_build_of_the_etl_ref() {
+    fresh_home
+    printf 'ETL_REF=1.34.0\nFULL_IMAGE=zl-etl-full:uhm3175-dddddddddddd\n' > "$COMPARE_ENGINES_HOME/builds/zl-etl/1.34.0.env"
+    run --etl-ref=1.34.0 > /dev/null
+    assert_contains "$(cat "$STUB_LOG")" "zl-etl-full:uhm3175-dddddddddddd"
+    assert_not_contains "$(cat "$STUB_LOG")" "zl-etl-full:uhm3175-bbbbbbbbbbbb"
 }
 
 test_full_runs_one_side_at_a_time() {

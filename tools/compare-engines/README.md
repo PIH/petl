@@ -1,19 +1,24 @@
 # compare-engines
 
-Runs the same ETL on two MySQL servers (for example MySQL 5.6 and 8.4) and compares what comes out.
+Runs ETL extract queries on MySQL servers (for example MySQL 5.6 and 8.4, or two versions of an ETL on one) and compares what comes out.
 It was built for UHM-3175, the MySQL upgrade. The design, and why it is built this way, is in
 [the design document](https://github.com/PIH/mirebalais-puppet/blob/UHM-3175/docs/mysql-upgrade/designs/2026-12-11-petl-sql-comparison.md).
 
 What its comparisons taught us, how to make one fair and what to re-check on a new engine are in
 [docs/sql-performance](../../docs/sql-performance/README.md).
 
-There are two ways to compare:
+It works in digests. A digest runs one version of an ETL's extract queries against one MySQL server, and
+records for each job a row count, a checksum and the time taken. It never loads anything. Each digest is
+kept under a label, and any two can be compared. So one site can be checked several ways (5.6 against 8.4,
+the previous release against new SQL, a fix before and after) without rerunning what was already digested.
 
-- `compare` runs only the extract queries, as a "digest": for each job it records a row count, a
-  checksum and the time taken. It never loads anything. This is the quick one.
-- `full` loads one site's tables into a throwaway SQL Server, once per MySQL server, and then
-  checksums every warehouse column those jobs wrote. Derived tables are built from every site's imports, so
-  they are not part of it. This is the thorough one.
+- `build` builds a version of the ETL (and the PETL it runs on).
+- `digest` runs one version against one server and keeps the result under a label.
+- `diff` compares two digests.
+- `compare` is the short form for one version on two servers: a digest of each, then their diff.
+- `full` is the thorough one. It loads one site's tables into a throwaway SQL Server, once per MySQL server,
+  and then checksums every warehouse column those jobs wrote. Derived tables are built from every site's
+  imports, so they are not part of it.
 
 ## The data rule
 
@@ -24,70 +29,140 @@ Results are safe to attach to a ticket; the databases themselves are not.
 ## What you need
 
 Docker, git and Bash on the host. Nothing else is installed on the host: PETL and the ETL run in
-images that `setup` builds. Those images are tagged by their content (never `latest`) and are never
+images that `build` makes. Those images are tagged by their content (never `latest`) and are never
 pushed.
 
-## Setup
+## Build
 
 ```
-compare-engines setup zl-etl [--petl-ref=master] [--etl-ref=main]
+compare-engines build sl-etl [--etl-ref=<the ETL's default branch>] [--petl-ref=master]
 ```
 
-Checks out PETL and the ETL under `work/src/`, builds the images and writes their tags to
-`work/images-<etl>.env` (one file per ETL, so setting up a second ETL keeps the first one's tags). Run it again to pick up new commits.
-PETL is built in the `partnersinhealth/petl-maven-build` image, which is not on Docker Hub: the first `setup` on a
-host builds it with PETL's `build-docker-image.sh`, which needs `unzip` on the host.
+Checks out that version of the ETL, and PETL, under `work/src/`, builds the images, and records the build
+in `work/builds/<etl>/<ref>.env` (`<ref>+petl-<petl ref>.env` when PETL is not master; a `/` in a ref is
+written `_`). The record has the commits each ref resolved to and the image tags. A copy of the ETL's `jobs/`
+at that commit is kept beside it, for `--jobs`. The default `--etl-ref` is the ETL's default branch
+(`default_ref` in `etl/<etl>.conf`).
+
+A digest uses the recorded build of its `--etl-ref` as it is, without fetching, so every digest of `main`
+runs the same commit. Run `build` again to pick up a ref's new commits. A digest of a version that has no
+build yet builds it first. On a server where the time between two nightly refreshes is short, run `build`
+beforehand, so the window goes to the digests.
+
+PETL is built in the `partnersinhealth/petl-maven-build` image, which is not on Docker Hub: the first build on a
+host makes it with PETL's `build-docker-image.sh`, which needs `unzip` on the host.
+
+## Digest
+
+```
+compare-engines digest sl-etl kgh --server=127.0.0.1:13510:sierraleone_kgh_mysql56 \
+    [--etl-ref=main] [--petl-ref=master] [--label=L] \
+    [--user=root] [--password-file=FILE] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]
+```
+
+`--server` is the MySQL server, as `host:port` or `host:port:container`. Use the third part when PETL should
+start and stop the server's Docker container itself (as it does on petl-test). The ETL's site names are listed in
+`etl/<etl>.conf`. They are PETL's names, which are not always the names the databases were restored under.
+For zl-etl, the site `zl-central` is the database restored as site `mirebalais` (container
+`haiti_mirebalais_mysql`), and `hiv` is the one restored as `haitihiv` (`haiti_haitihiv_mysql`); the other
+sites have the same name in both places. `--server` names the container and port, so give the restored name
+there. Each ETL's file in `etl/` has its sites, partitions and load templates from its `refresh-<site>.yml`.
+The digest runs the ETL's own `extract` section from its import template, so the queries digested are the
+ones the ETL runs.
+
+Before the digest it reads the server: its version, its global variables and the row counts of `person`,
+`encounter` and `obs` (counts only), starting a stopped container for that and stopping it again.
+
+**The label** is `<etl ref>-mysql<major.minor>` unless `--label` gives one, with the version read from the
+server: `main-mysql5.6`, `main-mysql8.4`, `1.28.0-mysql5.6`. `+petl-<ref>` is added when PETL is not master,
+and `-jobs-<job>+<job>` with `--jobs`. The digest goes to
+`$COMPARE_ENGINES_HOME/results/<etl>/<site>/digests/<label>/` (`COMPARE_ENGINES_HOME` defaults to `work/`
+beside the tool):
+
+- `digest.tsv`: one line per job.
+- `digest-statements.tsv`: each extract statement's time, one line per statement: job, statement number
+  (from 1), ms, and the start of the statement with comments removed and quoted strings replaced by `?`.
+  Empty from a PETL older than these lines.
+- `digest-jobs.log`: PETL's job status lines, cleaned like the `full` jobs log below. If the digest does not
+  finish, the last ten of them are printed, and the log is kept as `.partial-<time>` beside the partial TSV.
+- `digest.info`: what it ran and on what: the ETL ref and commit, the PETL commit, the images, the server, its
+  version, the row counts, the date and time zone, and the host's size.
+- `variables.tsv`: the server's global variables.
+- `digest.dates`: the dates it started and finished on.
+- `finished`: the seconds it took. A digest without it did not finish.
+
+A digest that finished today under the same label, of the same commit on the same server, is not redone.
+The same label for another commit or server is refused. A digest from another day is refused too, because
+the nightly refresh replaces the databases: `--fresh` moves the old one aside (`<label>.old-<time>`) and
+digests again.
+
+Each digest creates its own version's functions and views in the database first (the ETL's load template
+starts with `create-source-views-and-functions.yml`), so versions can run one after the other on one
+server. Never digest a production database: the functions it creates replace the ones production PETL uses.
+
+PETL runs in the site's time zone, as production PETL does: `PETL_TZ` if that is set, else the `TZ` of the
+MySQL container `--server` names (percona-restore.sh sets it to the site's), else the host's. Its job logs
+are then in that zone too. In another zone, a datetime that falls in that zone's daylight-saving gap can't
+be read, and the job fails with "HOUR_OF_DAY: 2 -> 3" (petl-test, in New York, with Sierra Leone's copies).
+
+`--jobs=hiv_patient,tb_lab_results` digests only those jobs of the site, for a rerun after fixing them,
+without the hours the rest take. The jobs are the `tableName` names in the site's load template, and a name
+that is not there stops the run before anything else. The digest writes a copy of the load template with
+only those jobs, and a job that runs it, under `jobs-only/` in its directory and mounts both into the digest
+container, so the images are the same as for a whole run.
+
+## Diff
+
+```
+compare-engines diff sl-etl kgh main-mysql5.6 main-mysql8.4 [--allow-different-data]
+```
+
+Compares two finished digests of a site, without the servers, into
+`results/<etl>/<site>/diffs/<a>-vs-<b>/`:
+
+- `compare.tsv`: one line per job, side by side.
+- `statements-compare.tsv`: the statements of both sides joined by job and number, biggest difference in
+  time first: job, number, ms on A, ms on B, B minus A, statement. To find which statement makes a job
+  slower on one engine, digest just that job again (`--jobs`) on each side and read the top of this file.
+- `summary.txt`: counts per status; for each side its label, commits, images, server, version, row counts
+  and host; the server variables that differ; the dates the digests ran on; and each digest's seconds.
+
+Two digests are comparable only if they ran on the same data. `diff` refuses two whose row counts in
+`person`, `encounter` or `obs` differ (a nightly refresh between them, say) unless given
+`--allow-different-data`. Results that use the current date (an age, "the past year") depend on the day the
+digest ran, so when the two did not run on the same date, the summary and the command's output say so: a
+difference in such a job is then not the engine's.
 
 ## Compare
 
 ```
 compare-engines compare zl-etl zl-central \
     --a=localhost:3306:mysql-a --b=localhost:3307 \
+    [--label-a=L] [--label-b=L] [--etl-ref=main] [--petl-ref=master] \
     [--user=root] [--password-file=FILE] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]
 ```
 
-`--a` and `--b` are the two servers, as `host:port` or `host:port:container`. Use the third part
-when PETL should start and stop the server's Docker container itself (as it does on petl-test).
-The ETL's site names are listed in `etl/zl-etl.conf`. They are PETL's names, which are not always the names
-the databases were restored under. For zl-etl, the harness site `zl-central` is the database restored as
-site `mirebalais` (container `haiti_mirebalais_mysql`), and `hiv` is the one restored as `haitihiv`
-(`haiti_haitihiv_mysql`); the other sites have the same name in both places (`lacolline` is
-`haiti_lacolline_mysql`). `--a` and `--b` name the containers and ports, so give the restored name there.
+One version of the ETL on two servers: `digest --server=<a>`, `digest --server=<b>`, then `diff`. When the two
+servers have the same MySQL version, their labels would be the same: give `--label-a` and `--label-b`.
 
-sl-etl, ces-etl and liberia-etl have their own files in `etl/`, with the sites, partitions and load
-templates from each ETL's `refresh-<site>.yml`. The digest runs each ETL's own `extract` section from
-its import template, so the queries digested are the ones the ETL runs.
+## Two versions of an ETL, and more
 
-The steps are `digest-a`, `digest-b` and `compared`. The results go to
-`$COMPARE_ENGINES_HOME/results/<etl>/<site>/<a>-vs-<b>/` (`COMPARE_ENGINES_HOME` defaults to `work/`
-beside the tool):
+To check that new SQL gives the same results on 5.6 and 8.4, and changes only what it means to against the
+release production runs, on one site's two copies:
 
-- `digest-a.tsv`, `digest-b.tsv`: one line per job.
-- `digest-a-jobs.log`, `digest-b-jobs.log`: PETL's job status lines for the side, cleaned like the
-  `full` jobs log below. If a step does not finish, the last ten of them are printed, and the log is kept as
-  `.partial-<time>` beside the partial TSV.
-- `digest-a-statements.tsv`, `digest-b-statements.tsv`: each extract statement's time, one line per
-  statement: job, statement number (from 1), ms, and the start of the statement with comments removed and quoted strings replaced
-  by `?`. Empty from a PETL older than these lines.
-- `compare.tsv`: one line per job, side by side.
-- `statements-compare.tsv`: the statements of both sides joined by job and number, biggest difference in
-  time first: job, number, ms on A, ms on B, B minus A, statement. To find which statement makes a job
-  slower on one engine, rerun just that job (`--jobs`) and read the top of this file.
-- `summary.txt`: counts per status, commits, image tags, server versions, server variables that
-  differ, the dates the digests ran on, the host's size and the seconds each step took.
-- `digest-a.dates`, `digest-b.dates`: the date each digest started and finished.
+```
+compare-engines build sl-etl --etl-ref=main
+compare-engines build sl-etl --etl-ref=1.28.0
+S56=127.0.0.1:13510:sierraleone_kgh_mysql56 S84=127.0.0.1:23510:sierraleone_kgh_mysql84
+compare-engines digest sl-etl kgh --server=$S56 --etl-ref=main     ...   # main-mysql5.6
+compare-engines digest sl-etl kgh --server=$S84 --etl-ref=main     ...   # main-mysql8.4
+compare-engines digest sl-etl kgh --server=$S56 --etl-ref=1.28.0   ...   # 1.28.0-mysql5.6
+compare-engines diff sl-etl kgh main-mysql5.6 main-mysql8.4
+compare-engines diff sl-etl kgh 1.28.0-mysql5.6 main-mysql5.6
+```
 
-PETL runs in the host's time zone, as production PETL does (it runs on the host, not in a container), or
-in `PETL_TZ` if that is set. Its job logs are then in that zone too. Results that use the current date (an
-age, "the past year") depend on the day the digest ran, so when the digests did not all run on the same
-date, the summary and the command's output say so: a difference in such a job is then not the engine's.
-
-`--jobs=hiv_patient,tb_lab_results` digests only those jobs of the site, for a rerun after fixing them,
-without the hours the rest take. The jobs are the `tableName` names in the site's load template, and a name
-that is not there stops the run before anything else. The harness writes a copy of the load template with
-only those jobs, and a job that runs it, under `jobs-only/` in the results directory and mounts both into
-the digest container, so the images are the same as for a whole run. The results go to
-`<a>-vs-<b>-jobs-<job>+<job>/`, so the whole run's results stay as they are. `full` has no `--jobs`.
+A job that only one version has is `only-a` or `only-b`. Any number of versions or servers works the same
+way: digest each once, then diff the pairs you want.
 
 ## Full
 
@@ -95,7 +170,8 @@ the digest container, so the images are the same as for a whole run. The results
 compare-engines full zl-etl zl-central --a=localhost:3306:mysql-a --b=localhost:3307
 ```
 
-Takes the same options as `compare`, and `--sqlserver-memory-mb=N` (default 4096). For each side, one after the other, it:
+Takes the same options as `compare` except `--jobs` and the labels, and `--sqlserver-memory-mb=N` (default 4096). Its
+results go to `results/<etl>/<site>/full/<a>-vs-<b>/`. For each side, one after the other, it:
 
 1. starts a SQL Server container named `compare-engines-sqlserver-a` (or `-b`), on
    `127.0.0.1:14331` (or `14332`), with a password made for this run, and creates the database;
@@ -121,6 +197,51 @@ NULL. It compares the values a column holds, not which row holds them: a value t
 row of the same column is not seen (`compare`'s per-row digest is what catches that). Text, ntext,
 image and xml columns are cast before they are checksummed, so they are compared too. geography,
 geometry and hierarchyid columns are left out.
+
+## Batch
+
+```
+compare-engines batch plan.txt [--refs=r1,r2] [--stop-at=HH:MM] [--jobs=JOB,...] [--petl-ref=REF] \
+    [--user=U] [--password-file=F] [--allow-different-data] [--dry-run]
+```
+
+Digests and diffs many sites in one run. The servers are made beforehand (for MySQL versions, with
+[`openmrs-utils copy-mysql`](https://github.com/PIH/openmrs-contrib-distro-tools/blob/main/docs/utilities.md));
+the runbook, [Comparing ETLs across MySQL servers](../../docs/sql-performance/comparing-mysql-versions.md),
+covers making and removing them. The plan has one server per line, `#` starts a comment:
+
+```
+<etl> <site> <side> <host:port[:container]> [password file]
+```
+
+The side names the server in the labels (letters, digits, `.`, `_`, `+` and `-`). The password file defaults
+to `--password-file`. Every ETL, site, side and server is checked before anything runs, and a site needs at
+least two servers. `batch` cannot tell a source from a copy, so give it copies only.
+
+`--refs` lists the ETL versions to digest on every server (default: each ETL's `default_ref`). For each
+site, in plan order, it:
+
+1. builds each ref (once per ETL; a ref with a recorded build uses it as it is);
+2. digests every ref on every server, ref by ref, under the label `<ref key>-<side>` (with `+petl-<ref>`
+   and `-jobs-...` added as for `digest`), always redoing the digest;
+3. diffs each ref between the site's first side and each other side;
+4. diffs each other ref (as A) against the first ref (as B) on the first side, so `slower` means the first
+   ref took more than twice as long as the other, and `only-b` a job only the first ref has.
+
+Like `diff`, the diffs in step 3 (between two servers) are refused when the two digests were made on
+different data (rows in `person`, `encounter` or `obs`), and `--allow-different-data` lets them go ahead;
+the diffs in step 4 are on one server and never need it. Make the servers from the same data to begin with
+(see the runbook). A `--stop-at` that has already passed today exits 2 before any step. `--dry-run`
+prints these steps and runs nothing. A failed step ends its site, not the batch; a failed
+build fails every site that needs it.
+
+`work/results/batch-<YYYYmmdd-HHMM>.summary` is written before every step, so a killed run shows where it
+was. It has one line per site (`<etl> <site>: <step outcome>; ...`, a diff's outcome being its counts per
+status), then the site in progress, if any.
+
+Exit status: 0 when every site finished, 1 when any failed, 2 for a bad plan or option, or a `--stop-at` already passed (nothing was run),
+3 when stopped at `--stop-at` (the rest were not run), 130 on Ctrl-C, after the usual cleanup and a note
+in the summary.
 
 ## What the statuses mean
 
@@ -149,30 +270,34 @@ The design explains this under "Reading the results".
 
 ## Stopping and resuming
 
-Each finished step is recorded in the `state` file, and a rerun skips it. A step that did not finish
-is redone from its start. If PETL ended without its success line (it failed, ran out of memory or the server stopped), what it printed is kept as `.partial-<time>` (the digest TSV and jobs log, or the jobs log for `full`). If you stop the run yourself with Ctrl-C, nothing of the unfinished step is kept.
+A digest that finished is kept and not redone on a rerun the same day (see Digest), so `compare` carries on
+from the digest that did not finish. `full` records each finished step in the `state` file of its directory
+and skips it on a rerun. A digest or step that did not finish is redone from its start. If PETL ended
+without its success line (it failed, ran out of memory or the server stopped), what it printed is kept as
+`.partial-<time>` (the digest TSV and jobs log, or the jobs log for `full`). If you stop the run yourself
+with Ctrl-C, nothing of the unfinished digest or step is kept.
 
-- `--stop-at=HH:MM` is a time later today, in 24 hours. Before each step the tool checks the time,
-  and if it has passed, prints the steps left and exits with status 3. A step that is already running at
-  that time is stopped too: PETL runs under `timeout` for the seconds left, which sends TERM to
-  `docker run`. The container's entrypoint shell stops, so the JVM is not shut down cleanly; the tool then
-  removes the PETL container (each one is named `compare-engines-<etl>-<site>-<step>-<pid>`) and stops
-  the MySQL container given as that side's `:container`, which PETL would otherwise have stopped itself.
-  The cut step counts as unfinished: its files are
-  kept as `.partial-<time>`, it is not recorded in `state`, and the command exits with status 3 saying it
-  stopped at the deadline. Run the same command again to carry on; the cut step is redone from its start.
+- `--stop-at=HH:MM` is a time later today, in 24 hours. Before each digest (or step of `full`) the tool
+  checks the time, and if it has passed, says what did not start and exits with status 3. A digest that is
+  already running at that time is stopped too: PETL runs under `timeout` for the seconds left, which sends
+  TERM to `docker run`. The container's entrypoint shell stops, so the JVM is not shut down cleanly; the
+  tool then removes the PETL container (each one is named `compare-engines-<etl>-<site>-<step>-<pid>`) and,
+  if the MySQL container given with the server was stopped when the digest began, stops it again, as PETL
+  would have done itself. A MySQL container that was already running is left running. The cut
+  digest counts as unfinished: its files are kept as `.partial-<time>`, and the command exits with status 3
+  saying it stopped at the deadline. Run the same command again to carry on.
 - To stop a run now, press Ctrl-C. The tool cleans up (removes the config file, the PETL container, the SQL
-  Server container, and stops the MySQL container it was given) and exits. A plain `kill -TERM` also works,
-  but waits for the current step's
-  foreground command to end first.
-- The results are for one day, because the nightly refresh replaces the databases. A rerun on
-  another day refuses to resume and asks for `--fresh`, which moves the old results aside
-  (`<dir>.old-<time>`) and starts over.
+  Server container, and stops the MySQL container it was given if that was stopped when the step began)
+  and exits. A plain `kill -TERM` also works,
+  but waits for the current step's foreground command to end first.
+- Results are for one day, because the nightly refresh replaces the databases. A digest from another day
+  is not reused: `--fresh` moves it aside (`<dir>.old-<time>`) and starts over. `full` does the same with
+  its directory.
 
 ## Using it anywhere
 
-Nothing here is specific to petl-test. Any two MySQL servers that the host can reach work:
-give them as `--a=host:port` and `--b=host:port`, with `--user` and `--password-file` (the one
+Nothing here is specific to petl-test. Any MySQL server that the host can reach works: give it as
+`--server=host:port` (or `--a` and `--b`), with `--user` and `--password-file` (for `compare`, the one
 account must work on both). Leave out the container part and the servers are not started or stopped
 for you.
 
@@ -189,14 +314,15 @@ for you.
 
 ## Removing it
 
-Nothing is installed outside Docker and `work/`. To remove it, delete the images `setup` built
+Nothing is installed outside Docker and `work/`. To remove it, delete the images `build` made
 (`docker images --format '{{.Repository}}:{{.Tag}}' | grep ':uhm3175-'`, then `docker rmi` each) and remove `work/`
-(or `$COMPARE_ENGINES_HOME`), which holds the checkouts, the image tags and the results. Copy anything from
+(or `$COMPARE_ENGINES_HOME`), which holds the checkouts, the builds and the results. Copy anything from
 `results/` you want to keep first. A run that was stopped leaves no containers of its own.
 
 ## Tests
 
 ```
+# petl's pull request workflow runs these too
 for t in tools/compare-engines/test/test-*.sh; do
     ZL_ETL_DIR=/path/to/zl-etl SL_ETL_DIR=... CES_ETL_DIR=... LIBERIA_ETL_DIR=... "$t"
 done

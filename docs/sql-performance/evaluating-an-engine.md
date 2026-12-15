@@ -10,10 +10,10 @@ points rather than starting over.
 PETL's [compare-engines](../../tools/compare-engines/README.md) runs an ETL's real extract SQL on two
 servers holding copies of the same database. It compares each job's row count, checksum and time, and
 each statement's time. Nothing from the database leaves the host except counts, checksums, timings and
-SQL text. Its README covers setup and options. In outline:
+SQL text. Its README covers building, digests, diffs and the options. In outline:
 
 1. Restore the same site database into two servers: the current engine (A) and the candidate (B).
-2. `compare-engines setup <etl>`, then `compare-engines compare <etl> <site> --a=… --b=…`.
+2. `compare-engines build <etl>`, then `compare-engines compare <etl> <site> --a=… --b=…` (a digest of each server, then their diff).
 3. Read `summary.txt`, then every line of `compare.tsv` that isn't `same`.
 4. For a `slower` job, rerun just that job with `--jobs=<job>` and read the top of
    `statements-compare.tsv`: the statement that takes the extra time is first.
@@ -21,6 +21,9 @@ SQL text. Its README covers setup and options. In outline:
    [sql-patterns.md](sql-patterns.md)). So far every difference has been that, not the engine.
 
 Start with small sites (minutes each), then the biggest, which shows per-row costs.
+
+To compare MySQL versions across several sites, with the copies made for you, follow
+[comparing-mysql-versions.md](comparing-mysql-versions.md).
 
 ## Make the comparison fair
 

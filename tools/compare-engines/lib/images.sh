@@ -80,7 +80,11 @@ build_from_context() { # <context dir> <name> <variable>
     local context=$1 name=$2 variable=$3 hash tag
     hash=$(short_hash "$(hash_tree "$context")" "$PETL_BASE_IMAGE")
     tag="$name:$IMAGE_TAG_PREFIX-$hash"
-    docker build --build-arg "PETL_BASE_IMAGE=$PETL_BASE_IMAGE" -t "$tag" "$context"
+    if ! docker build --build-arg "PETL_BASE_IMAGE=$PETL_BASE_IMAGE" -t "$tag" "$context"; then
+        rm -rf "$context"
+        echo "Building $name failed" >&2
+        return 1
+    fi
     rm -rf "$context"
     printf -v "$variable" '%s' "$tag"
 }
@@ -100,6 +104,20 @@ write_digest_import() { # <ETL import template> <output file>
     { cat "$CONFIG_TOOL_DIR/templates/digest-import.yml"; printf '%s\n' "$extract"; } > "$2"
 }
 
+# Copies what the ETL's images are built from into a context directory: its datasources, jobs and
+# application-docker.yml, or for a version from before that file, templates/application-docker.yml.
+copy_etl_config() { # <ETL checkout> <context dir>
+    local src=$1 context=$2
+    cp -R "$src/datasources" "$src/jobs" "$context/" || return 1
+    if [ -f "$src/application-docker.yml" ]; then
+        cp "$src/application-docker.yml" "$context/" || return 1
+    else
+        echo "No application-docker.yml in this version; using compare-engines' templates/application-docker.yml"
+        cp "$CONFIG_TOOL_DIR/templates/application-docker.yml" "$context/" || return 1
+    fi
+    cp "$CONFIG_TOOL_DIR/templates/Dockerfile" "$context/Dockerfile"
+}
+
 # Builds the ETL's two images on PETL_BASE_IMAGE: FULL_IMAGE with the ETL as it is, and DIGEST_IMAGE with
 # its import template replaced by the digest one and a compare-<site>.yml per site added.
 build_etl_images() { # <etl>
@@ -110,16 +128,14 @@ build_etl_images() { # <etl>
     import_template=$(conf_header "$etl" import_template)
 
     context=$(mktemp -d)
-    cp -R "$src/datasources" "$src/jobs" "$src/application-docker.yml" "$context/"
-    cp "$CONFIG_TOOL_DIR/templates/Dockerfile" "$context/Dockerfile"
+    copy_etl_config "$src" "$context" || { rm -rf "$context"; return 1; }
     mkdir -p "$context/overrides"
-    build_from_context "$context" "$etl-full" FULL_IMAGE
+    build_from_context "$context" "$etl-full" FULL_IMAGE || return 1
 
     context=$(mktemp -d)
-    cp -R "$src/datasources" "$src/jobs" "$src/application-docker.yml" "$context/"
-    cp "$CONFIG_TOOL_DIR/templates/Dockerfile" "$context/Dockerfile"
+    copy_etl_config "$src" "$context" || { rm -rf "$context"; return 1; }
     mkdir -p "$context/overrides/jobs"
     write_digest_import "$src/jobs/$import_template" "$context/overrides/jobs/$import_template" || { rm -rf "$context"; return 1; }
     write_compare_jobs "$etl" "$context/overrides/jobs"
-    build_from_context "$context" "$etl-digest" DIGEST_IMAGE
+    build_from_context "$context" "$etl-digest" DIGEST_IMAGE || return 1
 }

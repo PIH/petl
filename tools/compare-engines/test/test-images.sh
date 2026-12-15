@@ -21,6 +21,7 @@ cat > "$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >> "$STUB_LOG"
 if [ "$1 $2" = "image inspect" ] && [ -n "${NO_MAVEN_IMAGE:-}" ]; then exit 1; fi
+if [ "$1" = build ] && [ -n "${FAIL_ETL_BUILD:-}" ] && [ "$2" = --build-arg ]; then exit 1; fi
 if [ "$1" = build ]; then
     for last in "$@"; do :; done
     n=$(grep -c '^docker build' "$STUB_LOG")
@@ -102,6 +103,31 @@ test_digest_import_without_conditional_has_none() {
     make_checkouts "$(grep -v conditional <<<"$IMPORT_JOB")"
     build_all > /dev/null
     assert_not_contains "$(grep -v "^#" "$STUB_LOG.ctx/3/overrides/jobs/import-to-table-partition.yml")" "conditional"
+}
+
+test_a_version_without_application_docker_yml_gets_the_template() {
+    # releases from before application-docker.yml (liberia-etl 1.0.0, ces-etl 1.15.0)
+    make_checkouts "$IMPORT_JOB"
+    rm "$COMPARE_ENGINES_HOME/src/zl-etl/application-docker.yml"
+    build_all > /dev/null || fail "build failed"
+    assert_equals "$(cat "$REPO_ROOT/templates/application-docker.yml")" "$(cat "$STUB_LOG.ctx/2/application-docker.yml")"
+    assert_equals "$(cat "$REPO_ROOT/templates/application-docker.yml")" "$(cat "$STUB_LOG.ctx/3/application-docker.yml")"
+}
+
+test_the_etls_own_application_docker_yml_is_used() {
+    make_checkouts "$IMPORT_JOB"
+    build_all > /dev/null
+    assert_equals "app" "$(cat "$STUB_LOG.ctx/2/application-docker.yml")"
+}
+
+test_a_failed_docker_build_fails_the_build() {
+    make_checkouts "$IMPORT_JOB"
+    build_petl_image > /dev/null
+    local out status=0
+    FULL_IMAGE= DIGEST_IMAGE=
+    out=$(FAIL_ETL_BUILD=1 build_etl_images zl-etl 2>&1) || status=$?
+    [ "$status" -ne 0 ] || fail "expected a failure"
+    assert_contains "$out" "Building zl-etl-full failed"
 }
 
 test_digest_build_fails_without_an_extract_section() {

@@ -101,6 +101,8 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
     if [ -n "$container" ]; then
         socket=(-v /var/run/docker.sock:/var/run/docker.sock)
     fi
+    ENDPOINT_TZ=
+    [ -z "$container" ] || ENDPOINT_TZ=$(container_timezone "$container")
     set_petl_timeout
     begin_petl_run "$step" "$container"
     # FULL_JOBS is a list of job files, so it is deliberately not quoted
@@ -152,15 +154,16 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
     remove_sqlserver
 }
 
-# full <etl> <site> --a=<host:port[:container]> --b=<host:port[:container]> [--user=U]
-#   [--password-file=F] [--stop-at=HH:MM] [--fresh]
-# Runs full-a, full-b and full-compared with the same state file, resume, --stop-at and --fresh rules as
-# compare. One SQL Server exists at a time, so memory is needed for one.
+# full <etl> <site> --a=<host:port[:container]> --b=<host:port[:container]> [--etl-ref=REF] [--petl-ref=REF]
+#   [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh]
+# Runs full-a, full-b and full-compared in results/<etl>/<site>/full/<a>-vs-<b>, recording each finished step
+# in its state file and skipping it on a rerun. --stop-at and --fresh work as for compare. One SQL Server
+# exists at a time, so memory is needed for one.
 full_command() {
     local etl=${1:-} site=${2:-}
-    [ -n "$etl" ] && [ -n "$site" ] || { echo "usage: compare-engines full <etl> <site> --a=host:port[:container] --b=host:port[:container] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh] [--sqlserver-memory-mb=4096]" >&2; return 2; }
+    [ -n "$etl" ] && [ -n "$site" ] || { echo "usage: compare-engines full <etl> <site> --a=host:port[:container] --b=host:port[:container] [--etl-ref=REF] [--petl-ref=REF] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh] [--sqlserver-memory-mb=4096]" >&2; return 2; }
     shift 2
-    # --sqlserver-memory-mb is only for full, so it is taken out before the options compare shares
+    # --sqlserver-memory-mb is only for full, so it is taken out before the options it shares with compare
     local args=() arg
     for arg in "$@"; do
         case "$arg" in
@@ -170,10 +173,12 @@ full_command() {
             *) args+=("$arg") ;;
         esac
     done
-    parse_run_args full "${args[@]}" || return 2
+    parse_run_args full "$etl" "${args[@]}" || return 2
     [ -z "$RUN_JOBS" ] || { echo "full: --jobs is for compare only; full loads every job the site's refresh runs" >&2; return 2; }
+    [ -z "$RUN_LABEL_A$RUN_LABEL_B" ] || { echo "full: --label-a and --label-b are for compare only" >&2; return 2; }
     local user=$RUN_USER full_image
-    full_image=$(image_tag "$etl" FULL_IMAGE) || return 1
+    use_build "$etl" "$RUN_ETL_REF" "$RUN_PETL_REF" || return 1
+    full_image=$(build_value "$BUILD_FILE" FULL_IMAGE)
     FULL_SQLSERVER=
     prepare_run "$etl" "$site" full || return
     local password=$RUN_PASSWORD
