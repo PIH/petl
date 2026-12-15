@@ -100,8 +100,10 @@ Each digest creates its own version's functions and views in the database first 
 starts with `create-source-views-and-functions.yml`), so versions can run one after the other on one
 server. Never digest a production database: the functions it creates replace the ones production PETL uses.
 
-PETL runs in the host's time zone, as production PETL does (it runs on the host, not in a container), or
-in `PETL_TZ` if that is set. Its job logs are then in that zone too.
+PETL runs in the site's time zone, as production PETL does: `PETL_TZ` if that is set, else the `TZ` of the
+MySQL container `--server` names (percona-restore.sh sets it to the site's), else the host's. Its job logs
+are then in that zone too. In another zone, a datetime that falls in that zone's daylight-saving gap can't
+be read, and the job fails with "HOUR_OF_DAY: 2 -> 3" (petl-test, in New York, with Sierra Leone's copies).
 
 `--jobs=hiv_patient,tb_lab_results` digests only those jobs of the site, for a rerun after fixing them,
 without the hours the rest take. The jobs are the `tableName` names in the site's load template, and a name

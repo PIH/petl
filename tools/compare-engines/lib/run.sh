@@ -215,11 +215,20 @@ report_deadline_stop() { # <step> <kept file>
     echo "Stopped at the deadline: --stop-at=$RUN_STOP_AT was reached while $1 was running, so it was stopped; what it printed is kept in $2. Run the command again to redo this step." >&2
 }
 
+# Prints a MySQL container's time zone (its TZ variable; percona-restore.sh sets it to the site's), or
+# nothing. PETL runs in that zone, as it does in production: in another zone, a datetime in that zone's
+# daylight-saving gap fails to read ("HOUR_OF_DAY: 2 -> 3").
+container_timezone() { # <container>
+    docker inspect --type container --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2> /dev/null \
+        | sed -n 's/^TZ=//p' | head -n 1
+}
+
 # Prints the time zone PETL runs in: PETL_TZ, else the host's, else UTC. Production PETL runs on the host,
 # so its JVM is in the host's zone; in a container it would be in UTC, and with serverTimezone=${user.timezone}
 # the driver would then take the database to be in UTC too. A function so tests can replace it.
 petl_timezone() {
     local zone=${PETL_TZ:-}
+    [ -n "$zone" ] || zone=${ENDPOINT_TZ:-}
     [ -n "$zone" ] || zone=$(cat /etc/timezone 2> /dev/null) || true
     [ -n "$zone" ] || zone=$(readlink /etc/localtime 2> /dev/null | sed -n 's#.*/zoneinfo/##p')
     echo "${zone:-UTC}"
@@ -589,6 +598,8 @@ run_digest() { # <etl> <site> <server> [<label>] [<not label>]
     load_site "$etl" "$site" || return 1
     parse_endpoint "$spec" || return 2
     host=$ENDPOINT_HOST port=$ENDPOINT_PORT container=$ENDPOINT_CONTAINER
+    ENDPOINT_TZ=
+    [ -z "$container" ] || ENDPOINT_TZ=$(container_timezone "$container")
     [ -z "$label" ] || valid_label "$label" || { echo "Bad label '$label': letters, digits, '.', '_', '+' and '-'" >&2; return 2; }
     if [ -n "$RUN_DEADLINE" ] && [ "$(now_epoch)" -ge "$RUN_DEADLINE" ]; then
         echo "Stopped: --stop-at=$RUN_STOP_AT reached before the digest of $site on $spec started" >&2

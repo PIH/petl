@@ -30,7 +30,9 @@ cat > "$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >> "$STUB_LOG"
 case "$1" in
-    inspect) echo "${STUB_INSPECT:-true}"; exit 0 ;;
+    inspect)
+        case "$*" in *Config.Env*) [ -z "${STUB_TZ_ENV:-}" ] || echo "TZ=$STUB_TZ_ENV"; exit 0 ;; esac
+        echo "${STUB_INSPECT:-true}"; exit 0 ;;
     run) ;;
     *) exit 0 ;;
 esac
@@ -277,6 +279,18 @@ test_petl_runs_in_the_given_or_host_time_zone() {
     fresh_home
     run > /dev/null
     assert_contains "$(grep 'zl-etl-digest' "$STUB_LOG" | sed -n 1p)" "-e TZ=$(petl_timezone) "
+}
+
+test_petl_runs_in_the_mysql_containers_time_zone() {
+    # petl-test is in America/New_York, its Sierra Leone copies in GMT: kgh's datetimes in New York's
+    # daylight-saving gap failed to read in 17 jobs
+    fresh_home
+    STUB_TZ_ENV=Africa/Freetown run > /dev/null
+    assert_equals 1 "$(grep 'zl-etl-digest' "$STUB_LOG" | grep -c -- '-e TZ=Africa/Freetown ')"   # --a names a container, --b does not
+    assert_contains "$(cat "$DA/digest.info")" "time_zone=Africa/Freetown"
+    fresh_home
+    PETL_TZ=America/Port-au-Prince STUB_TZ_ENV=Africa/Freetown run > /dev/null
+    assert_equals 2 "$(grep 'zl-etl-digest' "$STUB_LOG" | grep -c -- '-e TZ=America/Port-au-Prince ')"
 }
 
 test_a_finished_digest_stops_nothing() {

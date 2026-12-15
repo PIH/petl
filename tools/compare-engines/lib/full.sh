@@ -101,6 +101,8 @@ run_full_step() { # <step: full-a|full-b> <full image> <host> <port> <user> <pas
     if [ -n "$container" ]; then
         socket=(-v /var/run/docker.sock:/var/run/docker.sock)
     fi
+    ENDPOINT_TZ=
+    [ -z "$container" ] || ENDPOINT_TZ=$(container_timezone "$container")
     set_petl_timeout
     begin_petl_run "$step" "$container"
     # FULL_JOBS is a list of job files, so it is deliberately not quoted
