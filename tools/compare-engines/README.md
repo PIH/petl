@@ -281,12 +281,14 @@ with Ctrl-C, nothing of the unfinished digest or step is kept.
   checks the time, and if it has passed, says what did not start and exits with status 3. A digest that is
   already running at that time is stopped too: PETL runs under `timeout` for the seconds left, which sends
   TERM to `docker run`. The container's entrypoint shell stops, so the JVM is not shut down cleanly; the
-  tool then removes the PETL container (each one is named `compare-engines-<etl>-<site>-<step>-<pid>`) and
-  stops the MySQL container given with the server, which PETL would otherwise have stopped itself. The cut
+  tool then removes the PETL container (each one is named `compare-engines-<etl>-<site>-<step>-<pid>`) and,
+  if the MySQL container given with the server was stopped when the digest began, stops it again, as PETL
+  would have done itself. A MySQL container that was already running is left running. The cut
   digest counts as unfinished: its files are kept as `.partial-<time>`, and the command exits with status 3
   saying it stopped at the deadline. Run the same command again to carry on.
 - To stop a run now, press Ctrl-C. The tool cleans up (removes the config file, the PETL container, the SQL
-  Server container, and stops the MySQL container it was given) and exits. A plain `kill -TERM` also works,
+  Server container, and stops the MySQL container it was given if that was stopped when the step began)
+  and exits. A plain `kill -TERM` also works,
   but waits for the current step's foreground command to end first.
 - Results are for one day, because the nightly refresh replaces the databases. A digest from another day
   is not reused: `--fresh` moves it aside (`<dir>.old-<time>`) and starts over. `full` does the same with

@@ -83,8 +83,8 @@ zl-etl  lacolline mysql8.4  127.0.0.1:23307:lacolline-mysql84 tools/compare-engi
 
 The site names are the ones in `etl/<etl>.conf` (PETL's names, not always the database's). With the
 container part, PETL also takes the copy's time zone from the container. A copy that is stopped is started
-for the digest and stopped again; one that is running, as `copy-mysql` leaves it, is left running (though a digest cut
-off by Ctrl-C or `--stop-at` stops the container either way).
+for the digest and stopped again; one that is running, as `copy-mysql` leaves it, is left running, even when
+Ctrl-C or `--stop-at` cuts the digest off.
 
 Save it as `tools/compare-engines/work/plan.txt`. Check the steps first, then run it in `tmux`, since it takes hours:
 

@@ -157,8 +157,9 @@ write_datasource_config() { # <file> <petl site> <host> <port> <user> <password>
 
 # Stops what a PETL run started, when the run is cut off or interrupted: the PETL container, by the name
 # the step gave it (timeout runs docker in its own process group, so Ctrl-C and TERM never reach it), and
-# the MySQL endpoint container the step was given, which PETL starts itself and would have stopped in its
-# own cleanup, had it been allowed to finish. Both quietly, and only if they exist.
+# the MySQL endpoint container, only if it was stopped when the step began: PETL starts a stopped one itself
+# and would have stopped it in its own cleanup, had it been allowed to finish. A container that was already
+# running is left running. Both quietly, and only if they exist.
 stop_petl_run() {
     if [ -n "${PETL_CONTAINER:-}" ]; then
         docker rm -f "$PETL_CONTAINER" > /dev/null 2>&1 || true
@@ -198,10 +199,14 @@ set_petl_timeout() {
 }
 
 # Names the PETL container of a step (unique to this run, so stop_petl_run can remove it) and notes the
-# endpoint container the step was given. Sets PETL_CONTAINER and STEP_ENDPOINT_CONTAINER.
+# endpoint container the step was given if it is stopped now, so PETL will be the one to start it. Sets
+# PETL_CONTAINER and STEP_ENDPOINT_CONTAINER (empty for a container that is already running).
 begin_petl_run() { # <step> <endpoint container>
     PETL_CONTAINER="compare-engines-$ETL_NAME-$PETL_SITE-$1-$$"
-    STEP_ENDPOINT_CONTAINER=$2
+    STEP_ENDPOINT_CONTAINER=
+    if [ -n "$2" ] && [ "$(docker inspect -f '{{.State.Running}}' "$2" 2> /dev/null)" != true ]; then
+        STEP_ENDPOINT_CONTAINER=$2
+    fi
 }
 
 # True when --stop-at was given and has been reached. Used after a step that did not finish, to tell a run

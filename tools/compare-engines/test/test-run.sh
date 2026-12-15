@@ -420,15 +420,30 @@ test_interrupt_ends_the_run_cleanly() {
     ( STUB_KILL=1 run > /dev/null 2>&1 ) || status=$?
     assert_equals 143 "$status"
     assert_config_removed 1
-    # the PETL container is named, and the trap removes it and stops the server container the digest was given
+    # the PETL container is named, and the trap removes it; the server container was running, so it is left running
     assert_contains "$(grep 'zl-etl-digest' "$STUB_LOG" | sed -n 1p)" "--name compare-engines-zl-etl-zl-central-digest-"
     assert_contains "$(cat "$STUB_LOG")" "docker rm -f compare-engines-zl-etl-zl-central-digest-"
-    assert_contains "$(cat "$STUB_LOG")" "docker stop mysql-a"
+    assert_not_contains "$(cat "$STUB_LOG")" "docker stop mysql-a"
     [ ! -e "$DA/finished" ] || fail "interrupted digest finished"
     assert_equals 1 "$(digest_runs)"
     [ ! -e "$DA/digest.tsv" ] || fail "truncated TSV promoted"
     # nothing of the unfinished digest is kept: no temporary TSV, jobs log, statements or finished marker
     assert_equals "" "$(ls -A "$DA" | grep -E '\.tmp|digest\.finished')"
+}
+
+# What the trap stops after it removes the PETL container: only a server container that was stopped when
+# the digest began (PETL started it, and would have stopped it had it finished).
+stops_after_petl_removed() {
+    sed -n '/docker rm -f compare-engines-zl-etl-zl-central-digest-/,$p' "$STUB_LOG" | grep -c 'docker stop mysql-a' || true
+}
+
+test_interrupt_stops_a_server_container_only_if_petl_started_it() {
+    fresh_home
+    ( STUB_KILL=1 run > /dev/null 2>&1 ) || true
+    assert_equals 0 "$(stops_after_petl_removed)"
+    fresh_home
+    ( STUB_INSPECT=false STUB_KILL=1 run > /dev/null 2>&1 ) || true
+    assert_equals 1 "$(stops_after_petl_removed)"
 }
 
 test_unfinished_digest_is_not_done_and_shows_its_jobs() {
@@ -484,7 +499,7 @@ test_digest_cut_by_the_deadline_is_partial_and_exits_3() {
     assert_equals 3 "$status"
     assert_contains "$out" "Stopped at the deadline"
     assert_contains "$(cat "$STUB_LOG")" "docker rm -f compare-engines-zl-etl-zl-central-digest-"
-    assert_contains "$(cat "$STUB_LOG")" "docker stop mysql-a"
+    assert_not_contains "$(cat "$STUB_LOG")" "docker stop mysql-a"
     ls "$DA"/digest.tsv.partial-* > /dev/null
     [ ! -e "$DA/digest.tsv" ] || fail "cut TSV promoted"
     [ ! -e "$DA/finished" ] || fail "cut digest finished"
