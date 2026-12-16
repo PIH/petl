@@ -57,7 +57,7 @@ Each of these made one side look worse than it is, at some point in the 5.6 → 
 | `innodb_flush_method` | 8.4 defaults to `O_DIRECT` | `SELECT @@innodb_flush_method`, and run the comparison with the same cache behaviour on both sides |
 | P3: ordered derived tables | MariaDB also ignores `ORDER BY` in a derived table without `LIMIT` | A comparison run: any `differs` |
 | P5: `IN (SELECT max … GROUP BY)` | Subquery strategies differ between engines | `--jobs` on a job with that shape; read `statements-compare.tsv` |
-| P7: function calls in an `IN` list | Whether the index is used for such a list | `EXPLAIN`, then time it: 8.4's `EXPLAIN` was wrong for this shape (P8) |
+| P7: function calls in an `IN` list or a join condition | Whether the index is used for them | `EXPLAIN`, then time it: 8.4's `EXPLAIN` was wrong for this shape (P8) |
 | P8: `DETERMINISTIC` functions | How often a function is called per statement | A synthetic test: count calls with a counter in the function |
 | P9: temporary-table join order | Join-order choice | `--jobs=ed_triage` and read `statements-compare.tsv` |
 | Login plugin | 9.x removes `mysql_native_password` | Connect with the JDBC driver PETL uses |

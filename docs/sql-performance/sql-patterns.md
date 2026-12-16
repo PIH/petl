@@ -27,7 +27,7 @@ is a place to look, not proof of a problem.
 | [P4](#p4-no-subquery-in-a-join-condition) | Speed | No subquery in a join condition: find each row's match into an indexed temporary table first | yes |
 | [P5](#p5-join-to-a-grouped-derived-table-instead-of-in-select-max) | Speed | `col IN (SELECT max(…) … GROUP BY …)`: join to a derived table instead | yes |
 | [P6](#p6-group-once-instead-of-looking-up-per-row) | Speed | Group once instead of looking something up for each row | yes |
-| [P7](#p7-concepts-in-variables-not-function-calls-in-an-in-list) | Speed | Put lookups in variables, not function calls in an `IN (…)` list | yes |
+| [P7](#p7-lookups-in-variables-not-function-calls-in-in-lists-or-joins) | Speed | Put lookups in variables, not function calls in an `IN (…)` list or a join condition | yes |
 | [P8](#p8-declare-lookup-functions-deterministic) | Speed | Declare lookup functions `DETERMINISTIC` | yes |
 | [P9](#p9-index-a-temporary-table-on-the-columns-updates-join-on) | Speed | Index a temporary table on the columns that `UPDATE … JOIN` statements join on | by eye |
 | [P10](#p10-make-an-update-with-a-join-match-one-row) | Same answer | An `UPDATE … JOIN` should match at most one row per target row | by eye |
@@ -265,13 +265,17 @@ look for lookup functions such as `OBS_VALUE_NUMERIC(t.encounter_id, …)` calle
 [e0cbc0b](https://github.com/PIH/zl-etl/commit/e0cbc0bac313b6b5e9cba6dc23b537a77dc5c909),
 [17f4653](https://github.com/PIH/zl-etl/commit/17f46535c5701eeaabe98af4ec37cc9d17b65857).
 
-## P7: Concepts in variables, not function calls in an IN list
+## P7: Lookups in variables, not function calls in IN lists or joins
 
-**Rule:** When filtering on several looked-up ids (concepts, encounter types), set each in a variable
-first and use `IN (@a, @b, …)`. Don't call the lookup function inside the `IN (…)` list.
+**Rule:** Set each looked-up id (concept, encounter type, program, ...) in a variable before the statement
+that uses it, and use the variable in the statement. Don't call the lookup function inside an `IN (…)`
+list, a join condition, or any other part of a statement that is evaluated for each row. This holds
+for a single `col = f()` too, and for SQL written to follow another rule: a rewrite for
+[P10](#p10-make-an-update-with-a-join-match-one-row) that joins to a grouped table on `concept_id = f()`
+is slow on 8.4.
 
 ```sql
--- Before
+-- Before: an IN list
 and o.concept_id in (concept_from_mapping('CIEL','160578'), concept_from_mapping('CIEL','160579'))
 
 -- After
@@ -279,24 +283,46 @@ set @key_popn_msm = concept_from_mapping('CIEL','160578');
 set @key_popn_sw  = concept_from_mapping('CIEL','160579');
 ...
 and o.concept_id in (@key_popn_msm, @key_popn_sw)
+
+-- Before: a join condition
+update temp_consult t
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','11724')
+inner join temp_obs o on o.obs_id = l.obs_id
+set asthma_medicate = if(o.value_coded = @yes, 1, if(o.value_coded = @no, 0, null));
+
+-- After
+set @asthma_medicate = concept_from_mapping('PIH','11724');
+update temp_consult t
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @asthma_medicate
+inner join temp_obs o on o.obs_id = l.obs_id
+set asthma_medicate = if(o.value_coded = @yes, 1, if(o.value_coded = @no, 0, null));
 ```
 
-**Why:** not fully known. With function calls in the list, 8.4 appeared to read every obs of the
-encounters and filter them afterwards. We couldn't confirm the plan, because 8.4's `EXPLAIN` is
-unreliable for this shape ([P8](#p8-declare-lookup-functions-deterministic)), and a simple synthetic
-test used the index. Variables are plain values, so both engines can use the index on them. A single
-`col = f()` is not affected.
+**Why:** not fully known. With function calls in an `IN` list, 8.4 appeared to read every obs of the
+encounters and filter them afterwards. With a call in the join condition of an `UPDATE … JOIN`, each
+statement took over ten times as long on 8.4 as on 5.6, though the function is `DETERMINISTIC` and its
+arguments are constants ([P8](#p8-declare-lookup-functions-deterministic)). We couldn't confirm the plans,
+because 8.4's `EXPLAIN` is unreliable for these shapes, and a simple synthetic `SELECT` used the index.
+Variables are plain values, so both engines can use the index on them.
 
 **Measured effect:**
 - `hiv_patient`'s key-population statement: 3.6 s → 0.07 s on 8.4 and 1.7 s → 0.17 s on 5.6, the same
   rows. The same change also put an `ENCOUNTER_TYPE()` call in a variable.
 - `covid_lab_test`'s slowest statement: 12 s → 0.35 s on 8.4.
+- ces-etl's `encuentro_consulta_staging`, after its P10 rewrite: 74 `UPDATE … JOIN` statements with a
+  call in the join condition took 59 s on 5.6 and 999 s on 8.4 at one site, most of the job's
+  440 s → 1291 s. With the concepts in variables the job took 445 s on 5.6 and 298 s on 8.4, with the
+  same rows and checksum as before.
 
-**How to find it:** `grep -rniE '\bin *\( *[a-z_]+\('` (matches `IN (f(…), …)`).
+**How to find it:**
+- `IN` lists: `grep -rniE '\bin *\( *[a-z_]+\('` (matches `IN (f(…), …)`).
+- Any other call: `grep -rniE "= *[a-z_]+\( *['\"]" | grep -viE ':[0-9]+: *set @'` (matches `= f('…')`
+  outside a `set @var = …` line). Most hits are lookups to move into a variable.
 
 **Evidence:** zl-etl
 [9866de9](https://github.com/PIH/zl-etl/commit/9866de9b6decd8b5c151549fe5b66266a8b87db4),
-[08e87db](https://github.com/PIH/zl-etl/commit/08e87dbce2000f17588d3ae616f840977294fe70).
+[08e87db](https://github.com/PIH/zl-etl/commit/08e87dbce2000f17588d3ae616f840977294fe70); ces-etl
+[PIH/ces-etl#161](https://github.com/PIH/ces-etl/pull/161) (19cbe01).
 
 ## P8: Declare lookup functions DETERMINISTIC
 
@@ -315,7 +341,9 @@ end
 **Why:** in `where concept_id = f('PIH','…')`, a `DETERMINISTIC` function with constant arguments is
 called a few times and the index is used. Without it, MySQL calls the function once for every row it
 examines and can't use the index. One exception: a single-table `UPDATE` or `DELETE … WHERE col = f()`
-calls it once per matched row, still using the index. 5.6 and 8.4 behave the same here. Also, 8.4's `EXPLAIN` (and
+calls it once per matched row, still using the index. 5.6 and 8.4 behave the same here. `DETERMINISTIC`
+is not enough in a join condition: there 8.4 was far slower even with it, so put lookups in variables
+([P7](#p7-lookups-in-variables-not-function-calls-in-in-lists-or-joins)). Also, 8.4's `EXPLAIN` (and
 `EXPLAIN ANALYZE`) shows a full scan for `col IN (f(), f())` even when the real run uses the index: time
 the statement rather than trust that plan.
 
@@ -376,6 +404,10 @@ set t.marital_status = concept_name(o.value_coded, @locale);
 
 **Why:** when several rows match, MySQL updates the target with one of them and the result depends on
 the plan, on any engine.
+
+Keep the lookups in variables, as in the example (`@civil_status`): a rewrite that joins the grouped
+table on `concept_id = concept_from_mapping(…)` is slow on 8.4
+([P7](#p7-lookups-in-variables-not-function-calls-in-in-lists-or-joins)).
 
 **Measured effect:** none measured yet. zl-etl alone has about 250 statements that join `obs` copies
 this way. They are
