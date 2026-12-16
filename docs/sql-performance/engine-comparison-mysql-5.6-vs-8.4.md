@@ -41,7 +41,7 @@ The SQL differences are written up as rules, each with its measurements:
   - `UPDATE … JOIN` with several matches ([P10](sql-patterns.md#p10-make-an-update-with-a-join-match-one-row)).
 - Plans that 8.4 handles worse:
   - `IN (SELECT max … GROUP BY)` ([P5](sql-patterns.md#p5-join-to-a-grouped-derived-table-instead-of-in-select-max));
-  - function calls in an `IN` list ([P7](sql-patterns.md#p7-concepts-in-variables-not-function-calls-in-an-in-list));
+  - lookup function calls in an `IN` list or a join condition ([P7](sql-patterns.md#p7-lookups-in-variables-not-function-calls-in-in-lists-or-joins));
   - temporary tables without an index on their join column ([P9](sql-patterns.md#p9-index-a-temporary-table-on-the-columns-updates-join-on)).
 - Slow on both, slower on 8.4: per-row lookups ([P4](sql-patterns.md#p4-no-subquery-in-a-join-condition),
   [P6](sql-patterns.md#p6-group-once-instead-of-looking-up-per-row)).
