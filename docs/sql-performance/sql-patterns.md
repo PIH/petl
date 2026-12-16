@@ -10,6 +10,13 @@ Two kinds of rule:
   give different results on another engine, another version, or after the table statistics change.
 - **Speed:** SQL that one engine runs far more slowly than it needs to.
 
+When to apply them: follow the same-answer rules everywhere. Apply a speed rule where a job is slow,
+and above all where it is slower on 8.4 than on 5.6. Keep each change as small as the fix allows. Where
+logic is shared, such as how a patient's EMR ID or a user's name is chosen, call the shared function
+or procedure. Don't copy its query into each job: one definition is easier to read and to fix than
+dozens of copies, and that is worth more than the speed gained by copying
+([P6](#p6-group-once-instead-of-looking-up-per-row)).
+
 Two terms used below: a **derived table** is a `SELECT` used in place of a table, in brackets with an
 alias (`join (select …) x`). A **correlated subquery** is a `SELECT` inside another statement that refers
 to the outer row (`where i.patient_id = p.patient_id`), so it runs once for each outer row.
@@ -26,7 +33,7 @@ is a place to look, not proof of a problem.
 | [P3](#p3-dont-pick-a-row-with-an-ordered-derived-table) | Same answer | Don't pick "the first row per group" with `ORDER BY` inside a derived table | by eye |
 | [P4](#p4-no-subquery-in-a-join-condition) | Speed | No subquery in a join condition: find each row's match into an indexed temporary table first | yes |
 | [P5](#p5-join-to-a-grouped-derived-table-instead-of-in-select-max) | Speed | `col IN (SELECT max(…) … GROUP BY …)`: join to a derived table instead | yes |
-| [P6](#p6-group-once-instead-of-looking-up-per-row) | Speed | Group once instead of looking something up for each row | yes |
+| [P6](#p6-group-once-instead-of-looking-up-per-row) | Speed | Group once instead of looking something up for each row; call shared lookup functions once per key, not copied into jobs | yes |
 | [P7](#p7-lookups-in-variables-not-function-calls-in-in-lists-or-joins) | Speed | Put lookups in variables, not function calls in an `IN (…)` list or a join condition | yes |
 | [P8](#p8-declare-lookup-functions-deterministic) | Speed | Declare lookup functions `DETERMINISTIC` | yes |
 | [P9](#p9-index-a-temporary-table-on-the-columns-updates-join-on) | Speed | Index a temporary table on the columns that `UPDATE … JOIN` statements join on | by eye |
@@ -257,6 +264,29 @@ read that misses the buffer pool goes to disk
 - the whole job: 1083 s / 937 s → 754 s / 469 s from these fixes, with the same result. On 8.4,
   reading through the file cache (`innodb_flush_method=fsync`) then took it to 335 s.
 
+**Shared lookup functions:** for a value that a shared lookup function gives, such as `zlemr()`,
+`patient_identifier()`, `provider()`, `username()`, `person_name_of_user()`, `unknown_patient()` or
+`loc_registered()`, call the function once per distinct key and join to the result. Call it on a
+small indexed table of the job's patients, users or providers, not on every row of a big table. Don't
+copy the function's query into the job instead.
+
+```sql
+create temporary table temp_emrids (patient_id int primary key, emr_id varchar(50));
+insert into temp_emrids (patient_id) select distinct patient_id from temp_encounter;
+update temp_emrids set emr_id = zlemr(patient_id);
+update temp_encounter t inner join temp_emrids i on i.patient_id = t.patient_id set t.emr_id = i.emr_id;
+```
+
+A copied query is faster. Each function call is a separate statement, which MySQL plans and runs on its
+own. On a synthetic test of 50,000 patients:
+- `zlemr()` once per patient took 5.4 s on 5.6 and 2.7 s on 8.4;
+- the copied query took 0.8 s and 0.64 s;
+- `zlemr()` on every row of four encounters per patient took 20.7 s and 10.3 s.
+
+A copy of the selection rule in every job is harder to read and to fix, though. Set-based shared
+procedures, which would keep one definition and most of the speed, are proposed in
+[UHM-9715](https://pihemr.atlassian.net/browse/UHM-9715).
+
 **How to find it:** `grep -rniE 'set [a-z_.]+ *= *\(select'` (an `UPDATE` with a subquery per row; fine
 when it reads a small indexed table). Also
 look for lookup functions such as `OBS_VALUE_NUMERIC(t.encounter_id, …)` called in an `UPDATE`'s `SET`.
@@ -269,8 +299,7 @@ look for lookup functions such as `OBS_VALUE_NUMERIC(t.encounter_id, …)` calle
 
 **Rule:** Set each looked-up id (concept, encounter type, program, ...) in a variable before the statement
 that uses it, and use the variable in the statement. Don't call the lookup function inside an `IN (…)`
-list, a join condition, or any other part of a statement that is evaluated for each row. This holds
-for a single `col = f()` too, and for SQL written to follow another rule: a rewrite for
+list or a join condition. This holds for a single `col = f()` too, and for SQL written to follow another rule: a rewrite for
 [P10](#p10-make-an-update-with-a-join-match-one-row) that joins to a grouped table on `concept_id = f()`
 is slow on 8.4.
 
@@ -317,7 +346,9 @@ Variables are plain values, so both engines can use the index on them.
 **How to find it:**
 - `IN` lists: `grep -rniE '\bin *\( *[a-z_]+\('` (matches `IN (f(…), …)`).
 - Any other call: `grep -rniE "= *[a-z_]+\( *['\"]" | grep -viE ':[0-9]+: *set @'` (matches `= f('…')`
-  outside a `set @var = …` line). Most hits are lookups to move into a variable.
+  outside a `set @var = …` line). Hits in an `IN` list or a join condition are lookups to move into a
+  variable. A call with constant arguments elsewhere, such as in a `WHERE` clause, is worth moving too,
+  but only when the job is slow.
 
 **Evidence:** zl-etl
 [9866de9](https://github.com/PIH/zl-etl/commit/9866de9b6decd8b5c151549fe5b66266a8b87db4),
