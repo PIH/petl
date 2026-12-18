@@ -182,8 +182,11 @@ set p.dossier_num = dos.identifier;
 per patient.
 
 **Measured effect:** on a synthetic test, 56 s → 0.05 s on 5.6 and 43 s → 0.03 s on 8.4, with the same
-results. On real data `hiv_patient` spent over 40 minutes on one such statement on 5.6, and
-`hiv_dispensing` ran one for over 10 hours on 5.6 without finishing.
+results. On real data `hiv_patient` spent over 40 minutes on one such statement on 5.6.
+`hiv_dispensing`'s INH statements ran within the job's 20 minutes on 5.6 while their subqueries called
+`concept_from_mapping()`. Once those calls were moved into variables
+([P7](#p7-lookups-in-variables-not-function-calls-in-in-lists-or-joins)), one ran for over 10 hours
+without finishing. We didn't capture its plan; the processlist showed it in "Creating sort index".
 
 **How to find it:** `grep -rniE '(on|and) [a-z_.]+ *= *(\(select|$)'`. The subquery often starts on the next
 line, hence the `$`; expect many hits, most of them harmless. A subquery that doesn't refer to the outer
@@ -191,7 +194,8 @@ rows (a lookup by uuid) is fine.
 
 **Evidence:** zl-etl
 [909b5b8](https://github.com/PIH/zl-etl/commit/909b5b807fdd7f07083bd0958bd6c15bcc851a9d),
-[6d4c807](https://github.com/PIH/zl-etl/commit/6d4c8072ae0e79fea60e56f82b32dc72fba1a818) (with
+[6d4c807](https://github.com/PIH/zl-etl/commit/6d4c8072ae0e79fea60e56f82b32dc72fba1a818) (the hang followed
+[2b38918](https://github.com/PIH/zl-etl/commit/2b38918f63138aaca93bd64eddd4ceb2d29e2a13); with
 [P12](#p12-read-a-temporary-table-once-per-statement)'s fix,
 [75e99da](https://github.com/PIH/zl-etl/commit/75e99dad14943d4b5b6c68c6eb9154c56ba35d1c)).
 
@@ -348,6 +352,9 @@ Variables are plain values, so both engines can use the index on them.
   call in the join condition took 59 s on 5.6 and 999 s on 8.4 at one site, most of the job's
   440 s → 1291 s. With the concepts in variables the job took 445 s on 5.6 and 298 s on 8.4, with the
   same rows and checksum as before.
+- The other way: moving the calls out of a correlated subquery in a join condition
+  ([P4](#p4-no-subquery-in-a-join-condition)) turned `hiv_dispensing`'s INH statement from
+  part of a 20-minute job into one that hadn't finished after 10 hours on 5.6. Fix P4 in the same change.
 
 **How to find it:**
 - `IN` lists: `grep -rniE '\bin *\( *[a-z_]+\('` (matches `IN (f(…), …)`).
