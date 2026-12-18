@@ -352,9 +352,12 @@ Variables are plain values, so both engines can use the index on them.
   call in the join condition took 59 s on 5.6 and 999 s on 8.4 at one site, most of the job's
   440 s → 1291 s. With the concepts in variables the job took 445 s on 5.6 and 298 s on 8.4, with the
   same rows and checksum as before.
-- The other way: moving the calls out of a correlated subquery in a join condition
-  ([P4](#p4-no-subquery-in-a-join-condition)) turned `hiv_dispensing`'s INH statement from
-  part of a 20-minute job into one that hadn't finished after 10 hours on 5.6. Fix P4 in the same change.
+- A subquery in a join condition ([P4](#p4-no-subquery-in-a-join-condition)) can go the other way.
+  Moving the lookups in `hiv_dispensing`'s INH statement into variables turned it from part of a
+  20-minute job into one that hadn't finished after 10 hours on 5.6. A subquery in a join condition
+  has no good plan to count on, so a small change can tip it into a bad one. The fix is P4, keeping
+  the variables. When applying P7
+  inside such a subquery, apply P4 in the same change.
 
 **How to find it:**
 - `IN` lists: `grep -rniE '\bin *\( *[a-z_]+\('` (matches `IN (f(…), …)`).
