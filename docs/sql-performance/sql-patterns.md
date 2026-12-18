@@ -4,11 +4,12 @@ Rules for writing ETL SQL that is fast and gives the same answer on every engine
 running the same PETL jobs on MySQL 5.6 and 8.4 against copies of the same database and comparing the
 results and timings ([engine comparison](engine-comparison-mysql-5.6-vs-8.4.md)).
 
-Two kinds of rule:
+Three kinds of rule:
 
 - **Same answer:** SQL whose result depends on the order the engine happens to read rows in. It can
   give different results on another engine, another version, or after the table statistics change.
 - **Speed:** SQL that one engine runs far more slowly than it needs to.
+- **Runs:** SQL that MySQL refuses with an error, often first written while applying another rule.
 
 When to apply them: follow the same-answer rules everywhere. Apply a speed rule where a job is slow,
 and above all where it is slower on 8.4 than on 5.6. Keep each change as small as the fix allows. Where
@@ -39,6 +40,7 @@ is a place to look, not proof of a problem.
 | [P9](#p9-index-a-temporary-table-on-the-columns-updates-join-on) | Speed | Index a temporary table on the columns that `UPDATE … JOIN` statements join on | by eye |
 | [P10](#p10-make-an-update-with-a-join-match-one-row) | Same answer | An `UPDATE … JOIN` should match at most one row per target row | by eye |
 | [P11](#p11-number-rows-without-session-variables) | Same answer | Number rows within a group by counting earlier rows, not with `@var := …` in a SELECT | yes |
+| [P12](#p12-read-a-temporary-table-once-per-statement) | Runs | A statement may read a temporary table only once, subqueries included: split it, or copy the table | by eye |
 
 The SQL in the examples is shortened from the real fixes; each rule's evidence line links them.
 
@@ -180,14 +182,18 @@ set p.dossier_num = dos.identifier;
 per patient.
 
 **Measured effect:** on a synthetic test, 56 s → 0.05 s on 5.6 and 43 s → 0.03 s on 8.4, with the same
-results. On real data `hiv_patient` spent over 40 minutes on one such statement on 5.6.
+results. On real data `hiv_patient` spent over 40 minutes on one such statement on 5.6, and
+`hiv_dispensing` ran one for over 10 hours on 5.6 without finishing.
 
 **How to find it:** `grep -rniE '(on|and) [a-z_.]+ *= *(\(select|$)'`. The subquery often starts on the next
 line, hence the `$`; expect many hits, most of them harmless. A subquery that doesn't refer to the outer
 rows (a lookup by uuid) is fine.
 
 **Evidence:** zl-etl
-[909b5b8](https://github.com/PIH/zl-etl/commit/909b5b807fdd7f07083bd0958bd6c15bcc851a9d).
+[909b5b8](https://github.com/PIH/zl-etl/commit/909b5b807fdd7f07083bd0958bd6c15bcc851a9d),
+[6d4c807](https://github.com/PIH/zl-etl/commit/6d4c8072ae0e79fea60e56f82b32dc72fba1a818) (with
+[P12](#p12-read-a-temporary-table-once-per-statement)'s fix,
+[75e99da](https://github.com/PIH/zl-etl/commit/75e99dad14943d4b5b6c68c6eb9154c56ba35d1c)).
 
 ## P5: Join to a grouped derived table instead of IN (SELECT max)
 
@@ -483,3 +489,46 @@ when you change them, or when a comparison shows a difference.
 **Evidence:** zl-etl
 [ad6643e](https://github.com/PIH/zl-etl/commit/ad6643e622f7aeeca61a5651eb799ed3b521a004),
 [2451ce6](https://github.com/PIH/zl-etl/commit/2451ce6948bbe272a93964686a29ec2003b9dcaf).
+
+## P12: Read a temporary table once per statement
+
+**Rule:** A statement may name a temporary table only once, counting its subqueries. When it needs two
+reads, split it into two statements, or read a copy of the table
+(`create temporary table temp_x2 select * from temp_x`).
+
+```sql
+-- Before: temp_obs2 is read in two subqueries of one statement
+create temporary table temp_inh_obs (encounter_id int, inh_1_obs_id int, inh_2_obs_id int, index (encounter_id))
+select t.encounter_id,
+       (select obs_id from temp_obs2 o2 where o2.encounter_id = t.encounter_id and ...
+        order by o2.obs_datetime, o2.obs_id limit 1 offset 0) as inh_1_obs_id,
+       (select obs_id from temp_obs2 o2 where o2.encounter_id = t.encounter_id and ...
+        order by o2.obs_datetime, o2.obs_id limit 1 offset 1) as inh_2_obs_id
+from temp_dispensing t;
+
+-- After: one read per statement
+create temporary table temp_inh_obs (encounter_id int, inh_1_obs_id int, inh_2_obs_id int, index (encounter_id))
+select t.encounter_id,
+       (select obs_id from temp_obs2 o2 where o2.encounter_id = t.encounter_id and ...
+        order by o2.obs_datetime, o2.obs_id limit 1 offset 0) as inh_1_obs_id,
+       null as inh_2_obs_id
+from temp_dispensing t;
+update temp_inh_obs i set i.inh_2_obs_id =
+       (select obs_id from temp_obs2 o2 where o2.encounter_id = i.encounter_id and ...
+        order by o2.obs_datetime, o2.obs_id limit 1 offset 1);
+```
+
+**Why:** MySQL can't open a `TEMPORARY` table twice in one statement, on 5.6 or 8.4. It stops with
+error 1137, "Can't reopen table". This includes a self-join and an `UPDATE` whose subquery reads the
+table being updated. Rules that move work into temporary tables (P4, P6, P9, P10, P11) make it easy to
+write.
+
+**Measured effect:** the job fails on both engines at the statement, so nothing after it runs.
+
+**How to find it:** by eye: in each statement that names a `temp_` table, check that no table name
+appears twice. Before a long run, run the changed job alone on a copy (`compare-engines compare … --jobs=<job>`);
+the error shows in minutes.
+
+**Evidence:** zl-etl
+[75e99da](https://github.com/PIH/zl-etl/commit/75e99dad14943d4b5b6c68c6eb9154c56ba35d1c), fixing
+[6d4c807](https://github.com/PIH/zl-etl/commit/6d4c8072ae0e79fea60e56f82b32dc72fba1a818).
