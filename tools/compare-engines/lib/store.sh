@@ -5,11 +5,11 @@
 #   runs/<run id>/<server slug>.facts        what a server was in a run; <server slug>-variables.tsv its settings
 #   runs/<run id>.log                        a run's plan and outcome
 #   sql/<job>/<sql version>/                 a job's SQL version (lib/versions.sh)
-#   jobs/<job>/<run id>-<server slug>/       one job's result on one server: result, statements.tsv, job.log
+#   jobs/<job>/<run id>-<server slug>-<sql version>/   one job's result on one server: result (job sql data
+#       server digest_format run_id etl_ref etl_commit petl_commit status rows checksum columns_checksum ms
+#       ms_to_first_row error started, and for a timeout timeout_limit_s timeout_statement timeout_seconds),
+#       statements.tsv and job.log
 # Only counts, checksums, timings, job names and sanitised text are written (the data rule).
-
-# The keys of a job's result file, in the order they are written.
-RESULT_KEYS="job sql data server digest_format run_id status rows checksum columns_checksum ms ms_to_first_row started etl_ref etl_commit petl_commit timeout_limit_s timeout_statement timeout_seconds error"
 
 # A data id names files, so it must be safe as one: letters, digits, '.', '_' and '-', at most 64
 # characters, and not starting with '.'.
@@ -34,7 +34,7 @@ ensure_data() { # <site dir> <data id> <host> <port> <user> <password>
     if [ -f "$file" ]; then
         recorded=$(grep -E '^(person|encounter|obs)=' "$file" | tr '\n' ' ')
         [ "${recorded% }" = "$counts" ] || {
-            echo "Data id $id was recorded with $(echo ${recorded% }), but $3:$4 has $counts: not the same data" >&2
+            echo "Data id $id was recorded with ${recorded% }, but $3:$4 has $counts: not the same data" >&2
             return 1
         }
         return 0
