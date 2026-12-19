@@ -35,7 +35,7 @@ ensure_maven_build_image() { # <PETL checkout>
 
 # Builds the PETL jar and runtime image from src/petl, tags it petl:uhm3175-<hex> and sets
 # PETL_BASE_IMAGE. The tag comes from the pom, the runtime files and the sources, so unchanged
-# sources give the same tag.
+# sources give the same tag, and an image that already has the tag is used without building.
 build_petl_image() {
     local dir="${COMPARE_ENGINES_HOME:-./work}/src/petl" hash
     [ -d "$dir" ] || { echo "No PETL checkout at $dir" >&2; return 1; }
@@ -45,6 +45,10 @@ build_petl_image() {
         "$(sha256sum < "$dir/Dockerfile.runtime")" \
         "$(sha256sum < "$dir/docker-entrypoint.sh")")
     PETL_BASE_IMAGE="petl:$IMAGE_TAG_PREFIX-$hash"
+    if docker image inspect "$PETL_BASE_IMAGE" > /dev/null 2>&1; then
+        echo "Using $PETL_BASE_IMAGE: PETL's sources are unchanged since it was built"
+        return 0
+    fi
     ensure_maven_build_image "$dir" || return 1
 
     (

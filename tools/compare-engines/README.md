@@ -51,6 +51,8 @@ beforehand, so the window goes to the digests.
 
 PETL is built in the `partnersinhealth/petl-maven-build` image, which is not on Docker Hub: the first build on a
 host makes it with PETL's `build-docker-image.sh`, which needs `unzip` on the host.
+The PETL image is tagged by a hash of PETL's sources, and `build` reuses an image with that tag, so it builds
+PETL only when PETL has changed. The ETL images are rebuilt each time (seconds, from Docker's cache).
 
 ## Digest
 
