@@ -59,7 +59,8 @@ host makes it with PETL's `build-docker-image.sh`, which needs `unzip` on the ho
 ```
 compare-engines run zl-etl hiv --server=127.0.0.1:13315:haiti_hiv_mysql56 --server=127.0.0.1:23315:haiti_hiv_mysql84 \
     --data-id=<md5 of the backup> [--refs=1.34.0,main] [--jobs=JOB,...] [--statement-timeout=60m] \
-    [--retry-timeouts] [--stop-at=HH:MM] [--dry-run] [--user=root] [--password-file=FILE] [--petl-ref=master]
+    [--retry-timeouts] [--retry-errors] [--stop-at=HH:MM] [--dry-run] [--user=root] [--password-file=FILE]
+    [--petl-ref=master]
 ```
 
 Runs each job of each ref (`--refs`, default the ETL's `default_ref`) on each server, one PETL run per job,
@@ -87,7 +88,15 @@ after them, so only one runs at a time.
 The watchdog checks the server's process list every minute and ends (`KILL QUERY`) any statement of the
 run's user that has run past `--statement-timeout` (default 60 minutes). PETL then logs the job as an
 error and the job's result is stored as `timeout`, with the statement's number. A timeout is a result: it
-is reused, unless `--retry-timeouts` is given or the new limit is longer.
+is reused, unless `--retry-timeouts` is given or the new limit is longer. A job that failed (`error`) is
+reused too, unless `--retry-errors` is given. A PETL run that ended, or finished without the job's digest
+line, stores nothing: the job is still missing, and what PETL printed is kept under `partial/`.
+
+`run` copies each ref's build when it starts and uses only that copy, so building a ref again (for another
+site) while a run is going doesn't change the SQL or image of its jobs. Ctrl-C, `kill`, or closing the
+terminal or tmux window it runs in stops it cleanly: the copy it started is stopped, and the jobs already
+done are kept. If it is killed outright (`kill -9`, out of memory), its watchdog ends by itself within a
+minute.
 
 Only one `run` per site at a time: a second one refuses, naming the first's run id.
 

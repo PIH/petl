@@ -176,12 +176,14 @@ stop_petl_run() {
 # Removes what a run leaves behind if it stops: the datasource config (it holds the password), the
 # unfinished step's temporary files (DS_TSV_TMP and its siblings: jobs log, statements, finished marker),
 # the throwaway SQL Server container of a full run (FULL_SQLSERVER, empty otherwise), and a job run's
-# watchdog and working directory (JOB_TMP).
+# watchdog and working directory (JOB_TMP), and run's copy of its builds (RUN_SNAPSHOT).
 cleanup_run() {
     ! declare -F stop_watchdog > /dev/null || stop_watchdog
     stop_petl_run
     [ -z "${JOB_TMP:-}" ] || rm -rf "$JOB_TMP"
     JOB_TMP=
+    [ -z "${RUN_SNAPSHOT:-}" ] || rm -rf "$RUN_SNAPSHOT"
+    RUN_SNAPSHOT=
     rm -f "${DS_CONFIG:-}" "${DS_TSV_TMP:-}" "${DS_STEP_TMP[@]+"${DS_STEP_TMP[@]}"}"
     DS_CONFIG=
     DS_TSV_TMP=
@@ -263,7 +265,7 @@ check_jobs_in_template() { # <build file> <jobs>
     template=$(site_load_template "$1")
     [ -f "$template" ] || { echo "No load template $template in the build" >&2; return 1; }
     for job in ${2//,/ }; do
-        tr -d '\r' < "$template" | grep -q "^ *- tableName: \"$job\"\$" || missing+=("$job")
+        tr -d '\r' < "$template" | grep -q "^ *- tableName: \"$job\"[[:space:]]*\$" || missing+=("$job")
     done
     [ ${#missing[@]} -eq 0 ] || { echo "Not a job in $LOAD_TEMPLATE: ${missing[*]}" >&2; return 1; }
 }
@@ -556,6 +558,8 @@ install_run_traps() {
     trap cleanup_run EXIT
     trap '${RUN_INTERRUPT_HOOK:-:}; cleanup_run; exit 130' INT
     trap '${RUN_INTERRUPT_HOOK:-:}; cleanup_run; exit 143' TERM
+    # closing the terminal (or tmux window) the run is in
+    trap '${RUN_INTERRUPT_HOOK:-:}; cleanup_run; exit 129' HUP
 }
 
 # True when a label is safe as a directory name.

@@ -9,6 +9,7 @@
 RUN_LOCK_FD=
 RUN_LOG=
 RUN_STARTED=
+RUN_SNAPSHOT=
 
 # Prints a line and adds it to the run's log.
 say() { # <text>
@@ -18,7 +19,7 @@ say() { # <text>
 
 # Prints the jobs of a build's load template for the site, in template order.
 template_jobs() { # <build file>
-    tr -d '\r' < "$(site_load_template "$1")" | sed -n 's/^ *- tableName: "\([^"]*\)"$/\1/p'
+    tr -d '\r' < "$(site_load_template "$1")" | sed -n 's/^ *- tableName: "\([^"]*\)"[[:space:]]*$/\1/p'
 }
 
 # Prints "<data> <sql> <server> <digest format> <status> <timeout limit>" for each stored result of a job,
@@ -45,7 +46,9 @@ run_reason() { # <site dir> <job> <data id> <sql version> <server key> <digest f
     [ "$server" = "$5" ] || reasons+=("server changed")
     [ "$format" = "$6" ] || reasons+=("digest format changed")
     if [ ${#reasons[@]} -eq 0 ]; then
-        if [ "$status" = timeout ] && [ "$RUN_RETRY_TIMEOUTS" = yes ]; then
+        if [ "$status" = error ]; then
+            echo "error before (--retry-errors)"
+        elif [ "$status" = timeout ] && [ "$RUN_RETRY_TIMEOUTS" = yes ]; then
             echo "timed out before (--retry-timeouts)"
         else
             echo "timeout at a shorter limit"
@@ -67,6 +70,18 @@ lookup_limit() {
     if [ "$RUN_RETRY_TIMEOUTS" = yes ]; then echo 999999999; else echo "$RUN_TIMEOUT_S"; fi
 }
 
+# Prints the stored result a job can reuse (find_result), or nothing. With --retry-errors an error is not
+# reused.
+usable_result() { # <site dir> <job> <data id> <sql version> <server key> <digest format> <timeout s>
+    local dir
+    dir=$(find_result "$@")
+    [ -n "$dir" ] || return 0
+    if [ "$RUN_RETRY_ERRORS" = yes ] && [ "$(result_value "$dir/result" status)" = error ]; then
+        return 0
+    fi
+    echo "$dir"
+}
+
 # Starts a server's container if it is stopped, noting it in RUN_STARTED so it is stopped again.
 run_start_server() { # <index>
     STARTED_CONTAINERS=
@@ -85,7 +100,7 @@ parse_runcmd_args() { # <etl> <args>...
     local etl=$1 arg rc ref
     shift
     reset_shared_args
-    S_SPEC=() RUN_REFS= RUN_TIMEOUT_S=3600 RUN_RETRY_TIMEOUTS=no RUN_DATA_ID= RUN_DRY=no
+    S_SPEC=() RUN_REFS='' RUN_TIMEOUT_S=3600 RUN_RETRY_TIMEOUTS=no RUN_RETRY_ERRORS=no RUN_DATA_ID='' RUN_DRY=no
     for arg in "$@"; do
         case "$arg" in
             --server=*) S_SPEC+=("${arg#--server=}") ;;
@@ -96,6 +111,7 @@ parse_runcmd_args() { # <etl> <args>...
                 elif [[ "$t" =~ ^([1-9][0-9]*)s$ ]]; then RUN_TIMEOUT_S=${BASH_REMATCH[1]}
                 else echo "run: --statement-timeout takes minutes (30m) or seconds (90s), not '$t'" >&2; return 2; fi ;;
             --retry-timeouts) RUN_RETRY_TIMEOUTS=yes ;;
+            --retry-errors) RUN_RETRY_ERRORS=yes ;;
             --data-id=*) RUN_DATA_ID=${arg#--data-id=} ;;
             --dry-run) RUN_DRY=yes ;;
             --fresh) echo "run: --fresh is not an option of run: results are kept per data id" >&2; return 2 ;;
@@ -117,7 +133,7 @@ parse_runcmd_args() { # <etl> <args>...
 }
 
 # run <etl> <site> --server=host:port[:container]... --data-id=ID [--refs=r1,r2] [--jobs=...]
-#   [--statement-timeout=60m] [--retry-timeouts] [--stop-at=HH:MM] [--dry-run] [--user=U] [--password-file=F]
+#   [--statement-timeout=60m] [--retry-timeouts] [--retry-errors] [--stop-at=HH:MM] [--dry-run] [--user=U] [--password-file=F]
 #   [--petl-ref=REF]
 # Exit: 0 every job of every ref has a result on every server; 4 some are still missing; 3 stopped at
 # --stop-at; 2 bad options or servers with different data; 1 a failure; 130 Ctrl-C.
@@ -145,20 +161,25 @@ run_command() {
     install_run_traps
     say "Run $RUN_ID: $etl $site, refs $RUN_REFS, data $RUN_DATA_ID, statement timeout ${RUN_TIMEOUT_S}s"
 
-    # 2. The builds
-    local refs=(${RUN_REFS//,/ }) builds=()
+    # 2. The builds. Each is copied as it is now, and the run uses only the copy: a build of the same ref
+    # during the run (another site's) must not change the SQL or image of jobs already planned.
+    local refs=(${RUN_REFS//,/ }) builds=() snap
+    RUN_SNAPSHOT=$(mktemp -d)
     for ref in "${refs[@]}"; do
         use_build "$etl" "$ref" "$RUN_PETL_REF" || return 1
         if [ -z "$(build_value "$BUILD_FILE" DIGEST_FORMAT)" ]; then
-            echo "The build of $etl $ref is from before digest formats were recorded: building it again"
+            say "The build of $etl $ref is from before digest formats were recorded: building it again (was commit $(build_value "$BUILD_FILE" ETL_COMMIT))"
             make_build "$etl" "$ref" "$RUN_PETL_REF" || return 1
         fi
-        builds+=("$BUILD_FILE")
+        snap="$RUN_SNAPSHOT/$(ref_key "$ref")"
+        cp -R "${BUILD_FILE%.env}" "$snap" && cp "$BUILD_FILE" "$snap.env" || { echo "Could not copy the build of $ref" >&2; return 1; }
+        say "Ref $ref: commit $(build_value "$snap.env" ETL_COMMIT), image $(build_value "$snap.env" DIGEST_IMAGE)"
+        builds+=("$snap.env")
     done
 
     # 3. The servers: what each is, and that they hold the same data
     S_HOST=() S_PORT=() S_CONT=() S_KEY=()
-    local counts first_counts=
+    local counts first_counts=''
     for i in "${!S_SPEC[@]}"; do
         parse_endpoint "${S_SPEC[$i]}" || return 2
         S_HOST[$i]=$ENDPOINT_HOST S_PORT[$i]=$ENDPOINT_PORT S_CONT[$i]=$ENDPOINT_CONTAINER
@@ -172,10 +193,11 @@ run_command() {
             return 2
         fi
         first_counts=${first_counts:-$counts}
-        ensure_data "$sited" "$RUN_DATA_ID" "${S_HOST[$i]}" "${S_PORT[$i]}" "$RUN_USER" "$RUN_PASSWORD" || { run_stop_server; return 2; }
         run_stop_server
         say "Server ${S_KEY[$i]} (${S_HOST[$i]}:${S_PORT[$i]}): $counts"
     done
+    # only once every server has the same data is the data id recorded (or checked) with its counts
+    ensure_data "$sited" "$RUN_DATA_ID" "" "" "" "" "$first_counts" || return 2
 
     # 4. The jobs of each ref, and their SQL versions
     local E_REF=() E_JOB=() E_SQL=() E_BUILD=() jobs all_jobs=" "
@@ -209,7 +231,7 @@ run_command() {
                 [ "${E_REF[$e]}" = "$ref" ] || continue
                 job=${E_JOB[$e]} v=${E_SQL[$e]}
                 format=$(build_value "${E_BUILD[$e]}" DIGEST_FORMAT)
-                if [ -n "$(find_result "$sited" "$job" "$RUN_DATA_ID" "$v" "$key" "$format" "$limit")" ]; then
+                if [ -n "$(usable_result "$sited" "$job" "$RUN_DATA_ID" "$v" "$key" "$format" "$limit")" ]; then
                     reused=$((reused + 1))
                 elif [[ "$seen" == *" $job/$v "* ]]; then
                     lines="$lines"$'\n'"    $job: same SQL as an earlier ref, runs once"
@@ -269,7 +291,7 @@ run_command() {
     local missing=0
     for i in "${!S_SPEC[@]}"; do
         for e in "${!E_JOB[@]}"; do
-            [ -n "$(find_result "$sited" "${E_JOB[$e]}" "$RUN_DATA_ID" "${E_SQL[$e]}" "${S_KEY[$i]}" "$(build_value "${E_BUILD[$e]}" DIGEST_FORMAT)" "$limit")" ] ||
+            [ -n "$(usable_result "$sited" "${E_JOB[$e]}" "$RUN_DATA_ID" "${E_SQL[$e]}" "${S_KEY[$i]}" "$(build_value "${E_BUILD[$e]}" DIGEST_FORMAT)" "$limit")" ] ||
                 missing=$((missing + 1))
         done
     done

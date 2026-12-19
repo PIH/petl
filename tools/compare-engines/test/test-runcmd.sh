@@ -38,7 +38,9 @@ ID=0123456789abcdef0123456789abcdef
 # mysql: 3306 is 5.6.51, 3307 is 8.4.3; counts 10 20 30 (STUB_OBS_3307 changes 3307's obs).
 # A digest run logs "RUNJOB <job> <port>" for each job in the mounted template and prints its digest line;
 # STUB_TIMEOUT_JOB names a job that ends with an error (the test's watchdog marks it as timed out);
-# STUB_NO_FINISH_JOB one whose PETL run doesn't finish.
+# STUB_NO_FINISH_JOB one whose PETL run doesn't finish; STUB_ERROR_JOB one that fails; STUB_NO_DIGEST_JOB one
+# that prints no digest line. STUB_SIGNAL sends that signal to the run. STUB_REBUILD names a build dir that
+# is rebuilt (t2 dropped from its template, another image) once the first job has run.
 cat > "$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >> "$STUB_LOG"
@@ -69,10 +71,17 @@ for arg in "$@"; do
         *:/home/petl/bin/config/application.yml:ro) port=$(sed -n 's/^ *port: "\(.*\)"/\1/p' "${arg%%:*}") ;;
     esac
 done
-for job in $(sed -n 's/^ *- tableName: "\(.*\)"$/\1/p' "$template"); do
-    echo "RUNJOB $job $port" >> "$STUB_LOG.jobs"
+[ -z "${STUB_SIGNAL:-}" ] || kill -"$STUB_SIGNAL" "$PPID"
+for job in $(sed -n 's/^ *- tableName: "\([^"]*\)" *$/\1/p' "$template"); do
+    echo "RUNJOB $job $port $(echo "$*" | sed -n 's/.* \(zl-etl-digest:[^ ]*\) .*/\1/p')" >> "$STUB_LOG.jobs"
+    if [ -n "${STUB_REBUILD:-}" ] && [ ! -e "$STUB_LOG.rebuilt" ]; then
+        touch "$STUB_LOG.rebuilt"
+        sed -i '/t2/d' "$STUB_REBUILD/jobs/load-common-data-from-openmrs.yml"
+        sed -i 's/^DIGEST_IMAGE=.*/DIGEST_IMAGE=zl-etl-digest:rebuilt/' "$STUB_REBUILD.env"
+    fi
     printf 'INFO PETL-STATEMENT-DIGEST %s\t1\t20\tselect ?\n' "$job"
-    if [ "$job" = "${STUB_TIMEOUT_JOB:-}" ]; then
+    if [ "$job" = "${STUB_NO_DIGEST_JOB:-}" ]; then continue; fi
+    if [ "$job" = "${STUB_TIMEOUT_JOB:-}" ] || [ "$job" = "${STUB_ERROR_JOB:-}" ]; then
         printf 'INFO PETL-EXTRACT-DIGEST %s\terror\t\t\t\t\t\tQuery execution was interrupted\n' "$job"
     else
         printf 'INFO PETL-EXTRACT-DIGEST %s\tok\t10\tabc\tcols\t5\t100\t\t130\n' "$job"
@@ -99,7 +108,8 @@ fake_build() { # <ref> <t1 query> <jobs>...
     echo "set @x = 1" > "$dir/jobs/sql/utils/context.sql"
     printf '%s\n' 'type: "iterating-job"' 'configuration:' '  iterations:' > "$dir/jobs/load-common-data-from-openmrs.yml"
     for j in "$@"; do
-        echo "    - tableName: \"$j\"" >> "$dir/jobs/load-common-data-from-openmrs.yml"
+        # t3's line ends in spaces, as some ETLs' do
+        echo "    - tableName: \"$j\"$([ "$j" != t3 ] || echo '  ')" >> "$dir/jobs/load-common-data-from-openmrs.yml"
         echo "select '$j'" > "$dir/jobs/sql/extractions/$j.sql"
     done
     echo "$q" > "$dir/jobs/sql/extractions/t1.sql"
@@ -122,7 +132,7 @@ run() { # <extra options>...
 }
 
 ran() { # prints "job port" for each job PETL ran, in order
-    sed 's/^RUNJOB //' "$STUB_LOG.jobs" 2>/dev/null
+    sed 's/^RUNJOB //' "$STUB_LOG.jobs" 2>/dev/null | cut -d ' ' -f 1,2
 }
 
 test_first_run_runs_every_job_on_each_server() {
@@ -270,7 +280,7 @@ test_exit_4_when_a_job_is_left_missing() {
 
 test_timeout_is_kept_unless_retry_timeouts() {
     fresh
-    ( STUB_TIMEOUT_JOB=t2 run --jobs=t2 --statement-timeout=10m > /dev/null 2>&1 )
+    ( STUB_TIMEOUT_JOB=t2 run --jobs=t2 --statement-timeout=10m > /dev/null 2>&1 ) || true
     assert_equals timeout "$(result_value "$(ls -d "$SITE"/jobs/t2/* | head -n 1)/result" status)"
     rm -f "$STUB_LOG.jobs"
     ( run --jobs=t2 --statement-timeout=10m > /dev/null 2>&1 )
@@ -282,7 +292,7 @@ t2 3307" "$(ran)"
 
 test_a_longer_limit_reruns_a_timeout() {
     fresh
-    ( STUB_TIMEOUT_JOB=t2 run --jobs=t2 --statement-timeout=10m > /dev/null 2>&1 )
+    ( STUB_TIMEOUT_JOB=t2 run --jobs=t2 --statement-timeout=10m > /dev/null 2>&1 ) || true
     rm -f "$STUB_LOG.jobs"
     local out
     out=$( (run --jobs=t2 --statement-timeout=20m --dry-run) 2>&1)
@@ -300,6 +310,60 @@ test_bad_options_exit_2() {
     status=0
     ( run --statement-timeout=soon > /dev/null 2>&1 ) || status=$?
     assert_equals 2 "$status"
+}
+
+test_a_rebuild_during_the_run_does_not_change_what_runs() {
+    fresh
+    ( STUB_REBUILD="$COMPARE_ENGINES_HOME/builds/zl-etl/old" run --refs=old > /dev/null 2>&1 )
+    # the run goes on with the build as it was when it planned: t2 still runs, on the same image
+    assert_equals "t1 3306 zl-etl-digest:old
+t2 3306 zl-etl-digest:old
+t1 3307 zl-etl-digest:old
+t2 3307 zl-etl-digest:old" "$(sed 's/^RUNJOB //' "$STUB_LOG.jobs")"
+}
+
+test_servers_with_different_data_record_no_data_id() {
+    fresh
+    ( STUB_OBS_3307=31 run > /dev/null 2>&1 ) || true
+    [ ! -e "$SITE/data/$ID.facts" ] || fail "data id recorded: $(cat "$SITE/data/$ID.facts")"
+}
+
+test_a_template_line_ending_in_spaces_is_a_job() {
+    fresh
+    ( run --refs=new > /dev/null 2>&1 )
+    assert_equals 1 "$(ran | grep -c '^t3 3306$')"
+}
+
+test_hangup_stops_a_server_the_run_started() {
+    fresh
+    export STUB_STOPPED="m56 m84"
+    local status=0
+    ( STUB_SIGNAL=HUP run > /dev/null 2>&1 ) || status=$?
+    unset STUB_STOPPED
+    assert_equals 129 "$status"
+    assert_equals "" "$(cat "$STUB_LOG.state" 2>/dev/null)"
+}
+
+test_no_digest_line_stores_nothing() {
+    fresh
+    local status=0
+    ( STUB_NO_DIGEST_JOB=t2 run --refs=old > /dev/null 2>&1 ) || status=$?
+    assert_equals 4 "$status"
+    [ ! -e "$SITE/jobs/t2" ] || fail "a result was stored for t2"
+}
+
+test_errors_are_kept_unless_retry_errors() {
+    fresh
+    ( STUB_ERROR_JOB=t2 run --jobs=t2 > /dev/null 2>&1 )
+    rm -f "$STUB_LOG.jobs"
+    ( run --jobs=t2 > /dev/null 2>&1 )
+    assert_equals "" "$(ran)"
+    local out
+    out=$( (run --jobs=t2 --retry-errors --dry-run) 2>&1)
+    assert_contains "$out" "t2: error before (--retry-errors)"
+    ( run --jobs=t2 --retry-errors > /dev/null 2>&1 )
+    assert_equals "t2 3306
+t2 3307" "$(ran)"
 }
 
 run_tests

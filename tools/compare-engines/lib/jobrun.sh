@@ -33,17 +33,20 @@ run_one_job() { # <site dir> <build file> <job> <host> <port> <user> <password> 
         return "$rc"
     fi
     line=$(awk -F '\t' -v job="$job" '$1 == job' "$RESULTS_DIR/$job.tsv" | head -n 1)
+    if [ -z "$line" ]; then
+        # PETL finished without the job's digest line: the job didn't run, so there is no result to keep
+        mkdir -p "$site/partial/$job/$folder" && cp "$RESULTS_DIR"/* "$site/partial/$job/$folder/" 2>/dev/null
+        echo "$job: PETL finished without its digest line; what it printed is kept in $site/partial/$job/$folder" >&2
+        rm -rf "$JOB_TMP"
+        JOB_TMP=
+        return 1
+    fi
     {
         printf '%s\n' "$@"
-        if [ -z "$line" ]; then
-            echo "status=error"
-            echo "error=no digest line for $job"
-        else
-            awk -F '\t' '{
-                print "status=" $2; print "rows=" $3; print "checksum=" $4; print "columns_checksum=" $5
-                print "ms=" ($9 != "" ? $9 : $7); print "ms_to_first_row=" $6; print "error=" $8
-            }' <<< "$line"
-        fi
+        awk -F '\t' '{
+            print "status=" $2; print "rows=" $3; print "checksum=" $4; print "columns_checksum=" $5
+            print "ms=" ($9 != "" ? $9 : $7); print "ms_to_first_row=" $6; print "error=" $8
+        }' <<< "$line"
         echo "started=$(cut -d ' ' -f 1 "$RESULTS_DIR/$job.dates" 2>/dev/null)"
     } > "$JOB_TMP/result"
     if [ -f "$marker" ]; then

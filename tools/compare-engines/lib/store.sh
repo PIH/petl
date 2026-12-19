@@ -25,16 +25,17 @@ data_counts() { # <host> <port> <user> <password>
 }
 
 # Records a data id's row counts the first time it is seen. The id is given (the backup's md5), never
-# computed; the counts catch the same id given for different data, which fails.
-ensure_data() { # <site dir> <data id> <host> <port> <user> <password>
-    local site=$1 id=$2 file counts recorded
+# computed; the counts catch the same id given for different data, which fails. Counts already read
+# ("person=N encounter=N obs=N") can be given instead of reading them from the server again.
+ensure_data() { # <site dir> <data id> <host> <port> <user> <password> [<counts>]
+    local site=$1 id=$2 file counts=${7:-} recorded
     valid_data_id "$id" || { echo "Bad data id '$id'" >&2; return 1; }
     file="$site/data/$id.facts"
-    counts=$(data_counts "$3" "$4" "$5" "$6") || { echo "Could not read the row counts on $3:$4" >&2; return 1; }
+    [ -n "$counts" ] || counts=$(data_counts "$3" "$4" "$5" "$6") || { echo "Could not read the row counts on $3:$4" >&2; return 1; }
     if [ -f "$file" ]; then
         recorded=$(grep -E '^(person|encounter|obs)=' "$file" | tr '\n' ' ')
         [ "${recorded% }" = "$counts" ] || {
-            echo "Data id $id was recorded with ${recorded% }, but $3:$4 has $counts: not the same data" >&2
+            echo "Data id $id was recorded with ${recorded% }, but ${3:+$3:$4 }has $counts now: not the same data" >&2
             return 1
         }
         return 0
@@ -84,11 +85,12 @@ record_server() { # <site dir> <run id> <spec> <host> <port> <container> <user> 
     } > "$dir/$slug.facts"
 }
 
-# Prints a new run id: time, a short hash of the machine, and the process id.
+# Prints a new run id: time, a short hash of the machine, and the process id (BASHPID: unique for a
+# subshell too, where $$ is its parent's).
 new_run_id() {
     local machine
     machine=$(cat /etc/machine-id 2>/dev/null || hostname)
-    echo "$(date +%Y%m%d-%H%M%S)-$(printf '%s' "$machine" | sha256sum | cut -c 1-8)-$$"
+    echo "$(date +%Y%m%d-%H%M%S)-$(printf '%s' "$machine" | sha256sum | cut -c 1-8)-$BASHPID"
 }
 
 # Stores a job's result. It is written into <folder>.tmp and renamed, so a run killed part way leaves no

@@ -102,4 +102,27 @@ test_stop_watchdog_ends_it() {
     stop_watchdog
 }
 
+test_ends_when_its_run_is_killed_and_does_not_hold_the_lock() {
+    fresh
+    : > "$WORK/lock"
+    (
+        exec {RUN_LOCK_FD}>> "$WORK/lock"
+        flock -n "$RUN_LOCK_FD"
+        start_watchdog h 3306 petl pw 3600 "$WORK/marker"
+        echo "$WATCHDOG_PID" > "$WORK/wpid"
+        exec sleep 30
+    ) &
+    local run=$! i=0 pid
+    while [ ! -s "$WORK/wpid" ]; do sleep 0.01; done
+    pid=$(cat "$WORK/wpid")
+    kill -9 "$run"
+    wait "$run" 2>/dev/null || true
+    while kill -0 "$pid" 2>/dev/null; do
+        i=$((i + 1))
+        [ "$i" -lt 300 ] || { kill "$pid"; fail "watchdog $pid still running after its run was killed"; }
+        sleep 0.01
+    done
+    flock -n "$WORK/lock" true || fail "the lock is still held"
+}
+
 run_tests

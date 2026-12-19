@@ -2,7 +2,7 @@
 # compare-engines: runs an ETL's extracts on MySQL servers and compares the digests. See the README.
 #   compare-engines build <etl> [--etl-ref=<default_ref>] [--petl-ref=master]
 #   compare-engines run <etl> <site> --server=host:port[:container]... --data-id=ID [--refs=r1,r2] [--jobs=JOB,...]
-#       [--statement-timeout=60m] [--retry-timeouts] [--stop-at=HH:MM] [--dry-run] [--user=U] [--password-file=F]
+#       [--statement-timeout=60m] [--retry-timeouts] [--retry-errors] [--stop-at=HH:MM] [--dry-run] [--user=U] [--password-file=F]
 #       [--petl-ref=REF]   (only the jobs without a stored result, job by job)
 #   compare-engines digest <etl> <site> --server=host:port[:container] [--etl-ref=REF] [--petl-ref=REF]
 #       [--label=L] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]
