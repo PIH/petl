@@ -10,6 +10,8 @@ in_container bash:5
 . "$REPO_ROOT/lib/config.sh"
 # shellcheck source=../lib/images.sh
 . "$REPO_ROOT/lib/images.sh"
+# shellcheck source=../lib/versions.sh
+. "$REPO_ROOT/lib/versions.sh"
 # shellcheck source=../lib/results.sh
 . "$REPO_ROOT/lib/results.sh"
 # shellcheck source=../lib/run.sh
@@ -605,11 +607,18 @@ test_digests_on_different_dates_are_warned_about() {
 
 # --- build
 
+# A checkout for the checkout_ref stubs: a jobs dir, and for PETL the classes its digest format is read from.
+fake_checkout() { # <dir>
+    mkdir -p "$1/jobs" "$1/src/main/java/org/pih/petl/job"
+    echo "class ResultSetDigest" > "$1/src/main/java/org/pih/petl/job/ResultSetDigest.java"
+    echo "class SqlExtractDigestJob" > "$1/src/main/java/org/pih/petl/job/SqlExtractDigestJob.java"
+}
+
 test_build_checks_out_the_refs_and_records_the_build() {
     fresh_home
     local out
     out=$(
-        checkout_ref() { echo "checkout $2 $3"; mkdir -p "$2/jobs"; echo t > "$2/jobs/load.yml"; }
+        checkout_ref() { echo "checkout $2 $3"; fake_checkout "$2"; echo t > "$2/jobs/load.yml"; }
         build_petl_image() { PETL_BASE_IMAGE=p; }
         build_etl_images() { echo "build $1"; FULL_IMAGE=f DIGEST_IMAGE=d; }
         build_command zl-etl --etl-ref=1.34.0
@@ -622,7 +631,8 @@ PETL_REF=master
 PETL_COMMIT=commit-of-petl
 PETL_BASE_IMAGE=p
 FULL_IMAGE=f
-DIGEST_IMAGE=d' "$(cat "$COMPARE_ENGINES_HOME/builds/zl-etl/1.34.0.env")"
+DIGEST_IMAGE=d
+DIGEST_FORMAT='"$(digest_format_of "$COMPARE_ENGINES_HOME/src/petl")" "$(cat "$COMPARE_ENGINES_HOME/builds/zl-etl/1.34.0.env")"
     [ -f "$COMPARE_ENGINES_HOME/builds/zl-etl/1.34.0/jobs/load.yml" ] || fail "jobs not kept with the build"
 }
 
@@ -630,7 +640,7 @@ test_build_defaults_to_the_etls_default_ref() {
     fresh_home
     local refs
     refs=$(
-        checkout_ref() { echo "$3"; mkdir -p "$2/jobs"; }
+        checkout_ref() { echo "$3"; fake_checkout "$2"; }
         build_petl_image() { PETL_BASE_IMAGE=p; }
         build_etl_images() { FULL_IMAGE=f DIGEST_IMAGE=d; }
         build_command zl-etl | grep -v '^Built'
@@ -671,7 +681,7 @@ test_setup_is_build() {
     fresh_home
     local out
     out=$(
-        checkout_ref() { mkdir -p "$2/jobs"; }
+        checkout_ref() { fake_checkout "$2"; }
         build_petl_image() { PETL_BASE_IMAGE=p; }
         build_etl_images() { FULL_IMAGE=f DIGEST_IMAGE=d; }
         setup_command zl-etl --etl-ref=main 2>&1

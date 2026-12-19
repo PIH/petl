@@ -17,6 +17,8 @@ export COMPARE_ENGINES_HOME="${COMPARE_ENGINES_HOME:-$TOOL_DIR/work}"
 . "$TOOL_DIR/lib/config.sh"
 # shellcheck source=lib/images.sh
 . "$TOOL_DIR/lib/images.sh"
+# shellcheck source=lib/versions.sh
+. "$TOOL_DIR/lib/versions.sh"
 # shellcheck source=lib/results.sh
 . "$TOOL_DIR/lib/results.sh"
 # shellcheck source=lib/run.sh

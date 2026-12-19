@@ -72,9 +72,11 @@ make_build() { # <etl> <etl ref> <petl ref>
     mkdir -p "$dir"
     rm -rf "$dir/jobs"
     cp -R "$home/src/$etl/jobs" "$dir/jobs" || return 1
-    printf 'ETL_REF=%s\nETL_COMMIT=%s\nPETL_REF=%s\nPETL_COMMIT=%s\nPETL_BASE_IMAGE=%s\nFULL_IMAGE=%s\nDIGEST_IMAGE=%s\n' \
+    local format
+    format=$(digest_format_of "$home/src/petl") || return 1
+    printf 'ETL_REF=%s\nETL_COMMIT=%s\nPETL_REF=%s\nPETL_COMMIT=%s\nPETL_BASE_IMAGE=%s\nFULL_IMAGE=%s\nDIGEST_IMAGE=%s\nDIGEST_FORMAT=%s\n' \
         "$etl_ref" "$(git -C "$home/src/$etl" rev-parse HEAD)" "$petl_ref" "$(git -C "$home/src/petl" rev-parse HEAD)" \
-        "$PETL_BASE_IMAGE" "$FULL_IMAGE" "$DIGEST_IMAGE" > "$file.tmp" || return 1
+        "$PETL_BASE_IMAGE" "$FULL_IMAGE" "$DIGEST_IMAGE" "$format" > "$file.tmp" || return 1
     mv "$file.tmp" "$file"
     echo "Built $etl $etl_ref (commit $(build_value "$file" ETL_COMMIT)) on PETL $petl_ref: $FULL_IMAGE $DIGEST_IMAGE"
 }
