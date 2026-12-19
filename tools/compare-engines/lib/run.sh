@@ -175,9 +175,13 @@ stop_petl_run() {
 
 # Removes what a run leaves behind if it stops: the datasource config (it holds the password), the
 # unfinished step's temporary files (DS_TSV_TMP and its siblings: jobs log, statements, finished marker),
-# and the throwaway SQL Server container of a full run (FULL_SQLSERVER, empty otherwise).
+# the throwaway SQL Server container of a full run (FULL_SQLSERVER, empty otherwise), and a job run's
+# watchdog and working directory (JOB_TMP).
 cleanup_run() {
+    ! declare -F stop_watchdog > /dev/null || stop_watchdog
     stop_petl_run
+    [ -z "${JOB_TMP:-}" ] || rm -rf "$JOB_TMP"
+    JOB_TMP=
     rm -f "${DS_CONFIG:-}" "${DS_TSV_TMP:-}" "${DS_STEP_TMP[@]+"${DS_STEP_TMP[@]}"}"
     DS_CONFIG=
     DS_TSV_TMP=
