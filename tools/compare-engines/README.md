@@ -13,6 +13,8 @@ kept under a label, and any two can be compared. So one site can be checked seve
 the previous release against new SQL, a fix before and after) without rerunning what was already digested.
 
 - `build` builds a version of the ETL (and the PETL it runs on).
+- `run` runs one or more versions on one or more servers job by job, and keeps each job's result, so a
+  rerun runs only what has no result yet. A statement watchdog ends a hung statement.
 - `digest` runs one version against one server and keeps the result under a label.
 - `diff` compares two digests.
 - `compare` is the short form for one version on two servers: a digest of each, then their diff.
@@ -51,6 +53,65 @@ beforehand, so the window goes to the digests.
 
 PETL is built in the `partnersinhealth/petl-maven-build` image, which is not on Docker Hub: the first build on a
 host makes it with PETL's `build-docker-image.sh`, which needs `unzip` on the host.
+
+## Run
+
+```
+compare-engines run zl-etl hiv --server=127.0.0.1:13315:haiti_hiv_mysql56 --server=127.0.0.1:23315:haiti_hiv_mysql84 \
+    --data-id=<md5 of the backup> [--refs=1.34.0,main] [--jobs=JOB,...] [--statement-timeout=60m] \
+    [--retry-timeouts] [--stop-at=HH:MM] [--dry-run] [--user=root] [--password-file=FILE] [--petl-ref=master]
+```
+
+Runs each job of each ref (`--refs`, default the ETL's `default_ref`) on each server, one PETL run per job,
+and stores each job's result. A job's result is reused, not run again, when all four of these match:
+
+- the data: `--data-id`, which you give. Use the md5 of the backup the databases were restored from, so
+  both copies of one backup get the same id. The tool never computes it. The first time an id is seen its
+  row counts (person, encounter, obs) are recorded; the same id on a server with other counts is refused.
+- the job's SQL version: a hash of the files the job runs (the setup job's scripts, the context, its
+  query). Changing one query changes only that job's version; changing a setup script changes every job's.
+  Two refs with the same SQL for a job share its result, and it runs once per server.
+- the server: its container (or host and port) and engine version.
+- the digest format: a hash of PETL's digest classes, recorded by `build`.
+
+Everything else (the commits, the host's CPUs and memory, the server's settings) is recorded with the run,
+never matched. Results are kept until you remove them.
+
+Before running, `run` checks that the servers hold the same data (exit 2 if not, and nothing runs), then
+prints its plan: per server and ref, how many results are reused, and for each job to run, why (`no
+earlier run`, `SQL changed`, `data changed`, `server changed`, `digest format changed`, `timeout at a shorter
+limit`). `--dry-run` stops there. On each server in turn it runs the jobs whose SQL has no result on any
+server first, then the rest. A server's container that was stopped is started for its jobs and stopped
+after them, so only one runs at a time.
+
+The watchdog checks the server's process list every minute and ends (`KILL QUERY`) any statement of the
+run's user that has run past `--statement-timeout` (default 60 minutes). PETL then logs the job as an
+error and the job's result is stored as `timeout`, with the statement's number. A timeout is a result: it
+is reused, unless `--retry-timeouts` is given or the new limit is longer.
+
+Only one `run` per site at a time: a second one refuses, naming the first's run id.
+
+Exit status: 0 every job of every ref has a result on every server; 4 some are still missing (a PETL run
+that didn't finish; run again to retry them); 3 stopped at `--stop-at`; 2 bad options or different data;
+1 a failure; 130 Ctrl-C.
+
+The results are under `work/results/<etl>/<site>/`:
+
+```
+data/<data id>.facts                      the data's row counts, when first seen
+runs/<run id>.log                         the run's plan and outcome
+runs/<run id>/<server>.facts              what the server was (engine, CPUs, memory, container limits)
+runs/<run id>/<server>-variables.tsv      its settings
+sql/<job>/<sql version>/facts, files/     the files of that version, and the refs and commits it was in
+jobs/<job>/<run id>-<server>-<sql version>/
+    result                                status, rows, checksums, times, and the four keys above
+    statements.tsv                        each statement's time
+    job.log                               PETL's cleaned job lines
+partial/<job>/<run id>-<server>-<sql version>/   what a PETL run that didn't finish printed
+```
+
+A run id is `<date>-<time>-<machine>-<pid>`. A job's folder is renamed into place only once it is complete,
+so a run that is killed leaves no result that looks finished.
 
 ## Digest
 
@@ -269,6 +330,9 @@ differently. The fix for those is to add the tie-breaker to the ETL's SQL, not t
 The design explains this under "Reading the results".
 
 ## Stopping and resuming
+
+`run` keeps each job's result as it finishes, so after a stop of any kind, run the same command again: it
+reruns only what has no result. The rest of this section is about `digest`, `compare` and `full`.
 
 A digest that finished is kept and not redone on a rerun the same day (see Digest), so `compare` carries on
 from the digest that did not finish. `full` records each finished step in the `state` file of its directory

@@ -122,6 +122,21 @@ test_result_folder_appears_only_complete() {
     [ ! -e "$SITE/jobs/t1/r2-c1" ] || fail "a half-written folder is there"
 }
 
+test_result_folder_is_never_written_into_an_existing_one() {
+    fresh
+    echo "status=ok" > "$WORK/result"
+    : > "$WORK/statements"
+    : > "$WORK/log"
+    write_job_result "$SITE" t1 r1-c1 "$WORK/result" "$WORK/statements" "$WORK/log"
+    echo "status=error" > "$WORK/result"
+    local status=0
+    write_job_result "$SITE" t1 r1-c1 "$WORK/result" "$WORK/statements" "$WORK/log" 2>/dev/null || status=$?
+    [ "$status" -ne 0 ] || fail "writing over a result should fail"
+    assert_equals "status=ok" "$(cat "$SITE/jobs/t1/r1-c1/result")"
+    assert_equals "" "$(ls -A "$SITE/jobs/t1/r1-c1" | grep tmp)"
+    [ ! -e "$SITE/jobs/t1/r1-c1.tmp" ] || fail "tmp left"
+}
+
 test_find_result_matches_all_four() {
     fresh
     match r1-c1

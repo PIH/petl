@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # compare-engines: runs an ETL's extracts on MySQL servers and compares the digests. See the README.
 #   compare-engines build <etl> [--etl-ref=<default_ref>] [--petl-ref=master]
+#   compare-engines run <etl> <site> --server=host:port[:container]... --data-id=ID [--refs=r1,r2] [--jobs=JOB,...]
+#       [--statement-timeout=60m] [--retry-timeouts] [--stop-at=HH:MM] [--dry-run] [--user=U] [--password-file=F]
+#       [--petl-ref=REF]   (only the jobs without a stored result, job by job)
 #   compare-engines digest <etl> <site> --server=host:port[:container] [--etl-ref=REF] [--petl-ref=REF]
 #       [--label=L] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]
 #   compare-engines diff <etl> <site> <label a> <label b> [--allow-different-data]
@@ -23,6 +26,14 @@ export COMPARE_ENGINES_HOME="${COMPARE_ENGINES_HOME:-$TOOL_DIR/work}"
 . "$TOOL_DIR/lib/results.sh"
 # shellcheck source=lib/run.sh
 . "$TOOL_DIR/lib/run.sh"
+# shellcheck source=lib/store.sh
+. "$TOOL_DIR/lib/store.sh"
+# shellcheck source=lib/watchdog.sh
+. "$TOOL_DIR/lib/watchdog.sh"
+# shellcheck source=lib/jobrun.sh
+. "$TOOL_DIR/lib/jobrun.sh"
+# shellcheck source=lib/runcmd.sh
+. "$TOOL_DIR/lib/runcmd.sh"
 # shellcheck source=lib/batch.sh
 . "$TOOL_DIR/lib/batch.sh"
 # shellcheck source=lib/full.sh
@@ -33,10 +44,11 @@ command=${1:-}
 case "$command" in
     build) build_command "$@" ;;
     setup) setup_command "$@" ;;
+    run) run_command "$@" ;;
     digest) digest_command "$@" ;;
     diff) diff_command "$@" ;;
     compare) compare_command "$@" ;;
     full) full_command "$@" ;;
     batch) batch_command "$@" ;;
-    *) echo "usage: compare-engines build|digest|diff|compare|full|batch ..." >&2; exit 2 ;;
+    *) echo "usage: compare-engines build|run|digest|diff|compare|full|batch ..." >&2; exit 2 ;;
 esac

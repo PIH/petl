@@ -92,9 +92,10 @@ new_run_id() {
 }
 
 # Stores a job's result. It is written into <folder>.tmp and renamed, so a run killed part way leaves no
-# folder that looks finished.
+# folder that looks finished. A folder that is there already is never written over (or into).
 write_job_result() { # <site dir> <job> <folder name> <result file> <statements file> <log file>
     local dir="$1/jobs/$2/$3"
+    [ ! -e "$dir" ] || { echo "A result is already stored in $dir" >&2; return 1; }
     rm -rf "$dir.tmp"
     mkdir -p "$dir.tmp" &&
         cp "$4" "$dir.tmp/result" &&
