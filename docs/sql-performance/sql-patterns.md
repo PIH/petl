@@ -187,6 +187,7 @@ results. On real data `hiv_patient` spent over 40 minutes on one such statement 
 `concept_from_mapping()`. Once those calls were moved into variables
 ([P7](#p7-lookups-in-variables-not-function-calls-in-in-lists-or-joins)), one ran for over 10 hours
 without finishing. We didn't capture its plan; the processlist showed it in "Creating sort index".
+With P4 applied and the variables kept, the whole job took 1718 s on 5.6 and 925 s on 8.4.
 
 **How to find it:** `grep -rniE '(on|and) [a-z_.]+ *= *(\(select|$)'`. The subquery often starts on the next
 line, hence the `$`; expect many hits, most of them harmless. A subquery that doesn't refer to the outer
@@ -197,7 +198,9 @@ rows (a lookup by uuid) is fine.
 [6d4c807](https://github.com/PIH/zl-etl/commit/6d4c8072ae0e79fea60e56f82b32dc72fba1a818) (the hang followed
 [2b38918](https://github.com/PIH/zl-etl/commit/2b38918f63138aaca93bd64eddd4ceb2d29e2a13); with
 [P12](#p12-read-a-temporary-table-once-per-statement)'s fix,
-[75e99da](https://github.com/PIH/zl-etl/commit/75e99dad14943d4b5b6c68c6eb9154c56ba35d1c)).
+[75e99da](https://github.com/PIH/zl-etl/commit/75e99dad14943d4b5b6c68c6eb9154c56ba35d1c)),
+[52a22ac](https://github.com/PIH/zl-etl/commit/52a22acb506c2556d672d06c1db837e60a46a563) (the same
+shape in `mch_delivery`).
 
 ## P5: Join to a grouped derived table instead of IN (SELECT max)
 
