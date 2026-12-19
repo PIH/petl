@@ -36,17 +36,20 @@ extract_results() { # [statements file]
 #   label number ms_a ms_b ms_b-ms_a statement
 # A statement missing on one side has an empty time there and counts as 0. The statement text is side
 # A's, or B's when A has none. Statements are matched by position, so both sides must run the same SQL.
-compare_statements() { # <statements a> <statements b>
-    local tab
+# With --both-texts each side's text is printed (text_a, text_b), for sides that run different SQL.
+compare_statements() { # <statements a> <statements b> [--both-texts]
+    local tab both=no
+    [ "${3:-}" != --both-texts ] || both=yes
     tab=$(printf '\t')
-    awk -F '\t' -v OFS='\t' '
-        $1 == "a" { k = $2 SUBSEP $3; seen[k] = 1; a[k] = $4; text[k] = $5 }
-        $1 == "b" { k = $2 SUBSEP $3; seen[k] = 1; b[k] = $4; if (!(k in text)) text[k] = $5 }
+    awk -F '\t' -v OFS='\t' -v both="$both" '
+        $1 == "a" { k = $2 SUBSEP $3; seen[k] = 1; a[k] = $4; text[k] = $5; ta[k] = $5 }
+        $1 == "b" { k = $2 SUBSEP $3; seen[k] = 1; b[k] = $4; if (!(k in text)) text[k] = $5; tb[k] = $5 }
         END {
             for (k in seen) {
                 split(k, p, SUBSEP)
                 d = b[k] - a[k]
-                print (d < 0 ? -d : d), p[1], p[2], a[k], b[k], d, text[k]
+                if (both == "yes") print (d < 0 ? -d : d), p[1], p[2], a[k], b[k], d, ta[k], tb[k]
+                else print (d < 0 ? -d : d), p[1], p[2], a[k], b[k], d, text[k]
             }
         }
     ' <(sed "s/^/a$tab/" "$1"; sed "s/^/b$tab/" "$2") | LC_ALL=C sort -t "$tab" -k1,1nr -k2,2 -k3,3n | cut -f 2-
@@ -58,7 +61,8 @@ compare_statements() { # <statements a> <statements b>
 # tables, then its query), or, from a PETL that doesn't log ms_extract, ms_total, its query only. A job
 # is "slower" when B takes more than --slow-factor times A and at least --slow-min-ms; "faster" is the
 # reverse. The status ",columns-differ" is appended when only the columns checksum differs. Returns 1 if
-# any job is only-*, error:* or differs, so a caller can stop.
+# any job is only-*, missing:*, timeout:*, error:* or differs, so a caller can stop. A side's status is
+# "missing" or "timeout" only in a diff of stored results (store_diff).
 compare_results() {
     local file_a=$1 file_b=$2
     shift 2
@@ -82,13 +86,19 @@ compare_results() {
                 status = "same"
                 if (!(l in in_b)) status = "only-a"
                 else if (!(l in in_a)) status = "only-b"
+                else if (st_a[l] == "missing" && st_b[l] == "missing") status = "missing:both"
+                else if (st_a[l] == "missing") status = "missing:a"
+                else if (st_b[l] == "missing") status = "missing:b"
+                else if (st_a[l] == "timeout" && st_b[l] == "timeout") status = "timeout:both"
+                else if (st_a[l] == "timeout") status = "timeout:a"
+                else if (st_b[l] == "timeout") status = "timeout:b"
                 else if (st_a[l] == "error" && st_b[l] == "error") status = "error:both"
                 else if (st_a[l] == "error") status = "error:a"
                 else if (st_b[l] == "error") status = "error:b"
                 else if (rows_a[l] != rows_b[l] || sum_a[l] != sum_b[l]) status = "differs"
                 else if (ms_b[l] + 0 > factor * ms_a[l] && ms_b[l] + 0 >= min_ms) status = "slower"
                 else if (ms_a[l] + 0 > factor * ms_b[l] && ms_a[l] + 0 >= min_ms) status = "faster"
-                if (status !~ /^(only|error|differs)/ && col_a[l] != col_b[l]) status = status ",columns-differ"
+                if (status !~ /^(only|missing|timeout|error|differs)/ && col_a[l] != col_b[l]) status = status ",columns-differ"
                 print l, rows_a[l], rows_b[l], sum_a[l], sum_b[l], ms_a[l], ms_b[l], status
             }
         }
@@ -97,8 +107,9 @@ compare_results() {
     if [ -n "$report" ]; then
         printf '%s\n' "$report"
     fi
-    # Any line whose status (the 8th field) is only-*, error:* or differs makes the comparison fail.
-    printf '%s\n' "$report" | awk -F '\t' '$8 ~ /^(only-|error:|differs)/ { bad = 1 } END { exit bad }'
+    # Any line whose status (the 8th field) is only-*, missing:*, timeout:*, error:* or differs makes the
+    # comparison fail.
+    printf '%s\n' "$report" | awk -F '\t' '$8 ~ /^(only-|missing:|timeout:|error:|differs)/ { bad = 1 } END { exit bad }'
 }
 
 # The awk functions that clean one PETL job status line. Driver errors quote data ("Duplicate entry

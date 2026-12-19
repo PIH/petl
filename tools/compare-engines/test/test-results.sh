@@ -49,6 +49,25 @@ test_compare_statements_puts_the_biggest_difference_first() {
     assert_equals "j${T}2${T}50${T}950${T}900${T}update t"$'\n'"k${T}2${T}${T}30${T}30${T}only in b"$'\n'"j${T}1${T}100${T}90${T}-10${T}create t"$'\n'"k${T}1${T}5${T}${T}-5${T}only in a"$'\n'"j${T}3${T}7${T}7${T}0${T}select" "$out"
 }
 
+test_compare_statements_can_keep_both_texts() {
+    printf '%s\n' "j${T}1${T}100${T}select a" > "$WORK/sa"
+    printf '%s\n' "j${T}1${T}90${T}select b" > "$WORK/sb"
+    assert_equals "j${T}1${T}100${T}90${T}-10${T}select a${T}select b" "$(compare_statements "$WORK/sa" "$WORK/sb" --both-texts)"
+}
+
+test_missing_and_timeout_statuses() {
+    { digest j1 ok 10 c1 k1 5 100; digest j2 missing; digest j3 timeout; digest j4 ok 10 c1 k1 5 100; digest j5 timeout; } > "$WORK/a"
+    { digest j1 missing; digest j2 ok 10 c1 k1 5 100; digest j3 ok 10 c1 k1 5 100; digest j4 timeout; digest j5 timeout; } > "$WORK/b"
+    local out status=0
+    out=$(compare_results "$WORK/a" "$WORK/b") || status=$?
+    assert_equals 1 "$status"
+    assert_equals "j1 missing:b
+j2 missing:a
+j3 timeout:a
+j4 timeout:b
+j5 timeout:both" "$(awk -F '\t' '{ print $1, $8 }' <<< "$out")"
+}
+
 test_same() {
     digest j ok 10 c1 k1 5 100 > "$WORK/a"; digest j ok 10 c1 k1 6 110 > "$WORK/b"
     local out; out=$(compare_results "$WORK/a" "$WORK/b")

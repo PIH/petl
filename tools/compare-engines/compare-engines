@@ -7,6 +7,8 @@
 #   compare-engines digest <etl> <site> --server=host:port[:container] [--etl-ref=REF] [--petl-ref=REF]
 #       [--label=L] [--user=U] [--password-file=F] [--stop-at=HH:MM] [--fresh] [--jobs=JOB,...]
 #   compare-engines diff <etl> <site> <label a> <label b> [--allow-different-data]
+#   compare-engines diff <etl> <site> --a=ref=REF,server=SERVER --b=ref=REF,server=SERVER --data-id=ID
+#       [--petl-ref=REF]   (from run's stored results; SERVER is a container or host:port)
 #   compare-engines compare <etl> <site> --a=host:port[:container] --b=host:port[:container]
 #       [--label-a=L] [--label-b=L] and digest's other options   (a digest on each, then their diff)
 #   compare-engines full <etl> <site> --a=... --b=...   (compare's options, but not --jobs or the labels)
@@ -34,6 +36,8 @@ export COMPARE_ENGINES_HOME="${COMPARE_ENGINES_HOME:-$TOOL_DIR/work}"
 . "$TOOL_DIR/lib/jobrun.sh"
 # shellcheck source=lib/runcmd.sh
 . "$TOOL_DIR/lib/runcmd.sh"
+# shellcheck source=lib/select.sh
+. "$TOOL_DIR/lib/select.sh"
 # shellcheck source=lib/batch.sh
 . "$TOOL_DIR/lib/batch.sh"
 # shellcheck source=lib/full.sh

@@ -194,6 +194,22 @@ Two digests are comparable only if they ran on the same data. `diff` refuses two
 digest ran, so when the two did not run on the same date, the summary and the command's output say so: a
 difference in such a job is then not the engine's.
 
+### Diff from stored results
+
+```
+compare-engines diff zl-etl hiv --a=ref=1.34.0,server=haiti_hiv_mysql56 --b=ref=main,server=haiti_hiv_mysql84 \
+    --data-id=<md5 of the backup> [--petl-ref=master]
+```
+
+Compares what `run` stored. A side is a ref on a server (a container name, or `host:port`). For each job of
+the side's ref (its build must exist), the side uses the newest stored result for that job's SQL version,
+on that server and that data id, whatever ref the result was stored under: two refs with the same SQL for
+a job share its result. The files go to `diffs/<ref a>-<server a>-vs-<ref b>-<server b>/`.
+`statements-compare.tsv` has each side's own statement text (`text_a`, `text_b`) after the times, since
+the two sides can run different SQL. `summary.txt` and the command's output start with how far the sides
+are: `<n> of <m> compared, <t> timeout, <k> missing`. A diff can be run at any time, also while `run` is
+still going.
+
 ## Compare
 
 ```
@@ -314,7 +330,9 @@ Each line of `compare.tsv` has a status:
 | `differs` | The row count or the checksum is different. Needs a look. |
 | `slower` | Same data, but B took more than twice as long as A (and at least a second). The time is the whole extract: the context statements that build its temporary tables, then its query (`ms_a` and `ms_b`, in milliseconds). Results from a PETL older than that field use the query's time only. |
 | `faster` | The reverse of `slower`. |
-| `only-a`, `only-b` | The job ran on one side only. |
+| `only-a`, `only-b` | The job ran on one side only. In a diff of stored results: the job is in one side's ref only. |
+| `missing:a`, `missing:b`, `missing:both` | Diff of stored results only: no result yet on that side. `run` it. |
+| `timeout:a`, `timeout:b`, `timeout:both` | Diff of stored results only: the watchdog ended a statement of the job on that side (`run`'s `--statement-timeout`). The result file names the statement. |
 | `error:a`, `error:b`, `error:both` | The job failed on that side. |
 | `,columns-differ` after a status | Only the checksum over the column list differs. For `full`, it means the column's data type changed. |
 

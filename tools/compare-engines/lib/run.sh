@@ -785,7 +785,12 @@ run_diff() { # <label a> <label b> <allow different data: yes|no>
 }
 
 # diff <etl> <site> <label a> <label b> [--allow-different-data]
+# diff <etl> <site> --a=ref=<ref>,server=<server> --b=... --data-id=ID: from stored results (store_diff)
 diff_command() {
+    if [[ "${3:-}" == --a=* ]]; then
+        store_diff "$@"
+        return
+    fi
     local etl=${1:-} site=${2:-} a=${3:-} b=${4:-} allow=no arg
     [ -n "$etl" ] && [ -n "$site" ] && [ -n "$a" ] && [ -n "$b" ] || { echo "usage: compare-engines diff <etl> <site> <label a> <label b> [--allow-different-data]" >&2; return 2; }
     shift 4
