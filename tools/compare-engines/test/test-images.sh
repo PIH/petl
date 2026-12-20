@@ -162,6 +162,15 @@ test_compare_job_per_site() {
     assert_contains "$(cat "$STUB_LOG.ctx/3/Dockerfile")" "COPY overrides/"
 }
 
+test_building_keeps_the_loaded_sites_settings() {
+    make_checkouts "$IMPORT_JOB"
+    load_site zl-etl zl-central
+    assert_equals "zl-central 6 load-common-data-from-openmrs.yml" "$PETL_SITE $PARTITION $LOAD_TEMPLATE"
+    build_all > /dev/null
+    assert_equals "zl-central 6 load-common-data-from-openmrs.yml" "$PETL_SITE $PARTITION $LOAD_TEMPLATE"
+    assert_contains "$RESULTS_DIR" "/zl-central"
+}
+
 test_same_inputs_same_tag() {
     make_checkouts "$IMPORT_JOB"
     local first second
