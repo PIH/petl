@@ -166,11 +166,31 @@ stop_petl_run() {
     if [ -n "${PETL_CONTAINER:-}" ]; then
         docker rm -f "$PETL_CONTAINER" > /dev/null 2>&1 || true
     fi
+    # with its container gone, the pipe reading PETL's output ends; wait for it before its files are removed
+    if [ -n "${PETL_PIPE_PID:-}" ]; then
+        wait "$PETL_PIPE_PID" 2> /dev/null || true
+        PETL_PIPE_PID=
+    fi
     if [ -n "${STEP_ENDPOINT_CONTAINER:-}" ]; then
         docker stop "$STEP_ENDPOINT_CONTAINER" > /dev/null 2>&1 || true
     fi
     PETL_CONTAINER=
     STEP_ENDPOINT_CONTAINER=
+}
+
+# The pid of the background pipe that runs PETL and reads its output. Bash runs a trap only once the
+# foreground command has ended, and PETL can take minutes to end a statement, so the pipe runs in the
+# background and the step waits for it: a trapped Ctrl-C or TERM ends the wait at once, and the trap
+# removes the PETL container.
+PETL_PIPE_PID=
+
+# Waits for the PETL pipe started in the background, and returns its status.
+wait_petl_pipe() { # <pid>
+    local rc=0
+    PETL_PIPE_PID=$1
+    wait "$1" || rc=$?
+    PETL_PIPE_PID=
+    return "$rc"
 }
 
 # Removes what a run leaves behind if it stops: the datasource config (it holds the password), the
@@ -338,10 +358,12 @@ run_digest_step() { # <step> <digest image> <host> <port> <user> <password> <con
     set_petl_timeout
     begin_petl_run "$step" "$container"
     started_on=$(petl_date)
-    "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host -e "TZ=$(petl_timezone)" "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
+    # in the background, so that a trapped Ctrl-C or TERM is acted on at once (see PETL_PIPE_PID)
+    { "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host -e "TZ=$(petl_timezone)" "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
         "${jobs_only[@]}" "$image" "$job" 2>&1 \
         | scan_petl_output "$finished" "$log.tmp" \
-        | extract_results "$statements.tmp" > "$tsv.tmp" || rc=$?
+        | extract_results "$statements.tmp" > "$tsv.tmp"; } &
+    wait_petl_pipe $! || rc=$?
     rm -f "$DS_CONFIG"
     DS_CONFIG=
     # a step cut off by the deadline leaves its containers running (timeout only signals docker); stop them

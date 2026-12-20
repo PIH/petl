@@ -41,7 +41,8 @@ for arg in "$@"; do
         *:/home/petl/bin/config/application.yml:ro) echo "${arg%%:*}" > "$STUB_LOG.config" ;;
     esac
 done
-[ -z "${STUB_KILL:-}" ] || kill -TERM "$PPID"
+# STUB_KILL sends TERM to the run (the shell whose pid is in runpid)
+[ -z "${STUB_KILL:-}" ] || kill -TERM "$(cat "$STUB_LOG.runpid")"
 echo "INFO  JobExecutionTask - Started job t1.yml"
 echo 'WARN  JobExecutionTask - Failed after 1s: For input string: "Jean"'
 printf 'INFO PETL-STATEMENT-DIGEST t1\t1\t20\tcreate temporary table t\n'
@@ -130,7 +131,7 @@ test_petl_not_finishing_writes_nothing_and_returns_1() {
 test_interrupt_leaves_no_result_folder() {
     fresh
     local status=0
-    ( install_run_traps; STUB_KILL=1 one > /dev/null 2>&1 ) || status=$?
+    ( echo "$BASHPID" > "$STUB_LOG.runpid"; install_run_traps; STUB_KILL=1 one > /dev/null 2>&1 ) || status=$?
     assert_equals 143 "$status"
     [ ! -e "$(cat "$STUB_LOG.config")" ] || fail "the datasource config (it holds the password) is left"
     [ ! -e "$SITE/jobs/t1" ] || fail "a result folder is there: $(ls -R "$SITE/jobs")"

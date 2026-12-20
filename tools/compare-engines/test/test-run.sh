@@ -36,6 +36,8 @@ case "$1" in
         case "$*" in *Config.Env*) [ -z "${STUB_TZ_ENV:-}" ] || echo "TZ=$STUB_TZ_ENV"; exit 0 ;; esac
         echo "${STUB_INSPECT:-true}"; exit 0 ;;
     run) ;;
+    # removing a container ends the docker run that is still attached to it (STUB_HANG's)
+    rm) [ ! -f "$STUB_LOG.hangpid" ] || kill "$(cat "$STUB_LOG.hangpid")" 2>/dev/null; exit 0 ;;
     *) exit 0 ;;
 esac
 case "$*" in
@@ -61,10 +63,13 @@ case "$*" in
                 stat -c %a "${arg%%:*}" > "$STUB_LOG.mode-$n" ;;
             esac
         done
-        [ -z "${STUB_KILL:-}" ] || kill -TERM "$PPID"
+        # STUB_KILL ends the run (the shell whose pid is in runpid) with TERM; STUB_HANG then keeps PETL running
+        [ -z "${STUB_HANG:-}" ] || echo $$ > "$STUB_LOG.hangpid"
+        [ -z "${STUB_KILL:-}" ] || kill -TERM "$(cat "$STUB_LOG.runpid")"
         port=$(sed -n 's/^ *port: "\(.*\)"/\1/p' "$STUB_LOG.cfg-$n")
         echo "INFO some other log line"
         echo "INFO  JobExecutionTask - Started job t1.yml"
+        [ -z "${STUB_HANG:-}" ] || exec sleep 20
         echo 'WARN  JobExecutionTask - Failed after 1s: For input string: "Jean"'
         if [ -n "${STUB_STATEMENTS:-}" ]; then
             printf 'INFO PETL-STATEMENT-DIGEST t1\t2\t%s\tupdate t set a = ?\n' "$([ "$port" = 3306 ] && echo 50 || echo 950)"
@@ -416,10 +421,26 @@ test_a_server_that_cannot_be_read_digests_nothing() {
     [ ! -e "$SITE_DIR/digests" ] || fail "digest directory made"
 }
 
+# A run that is sent TERM while PETL runs (STUB_HANG=1: while PETL is in a statement that goes on)
+interrupted_run() {
+    echo "$BASHPID" > "$STUB_LOG.runpid"
+    STUB_KILL=1 run
+}
+
+test_interrupt_stops_petl_without_waiting_for_its_statement() {
+    fresh_home
+    local status=0 start=$SECONDS
+    ( STUB_HANG=1 interrupted_run > /dev/null 2>&1 ) || status=$?
+    assert_equals 143 "$status"
+    [ $((SECONDS - start)) -lt 10 ] || fail "took $((SECONDS - start)) s to stop"
+    assert_contains "$(cat "$STUB_LOG")" "docker rm -f compare-engines-zl-etl-zl-central-digest-"
+    assert_config_removed 1
+}
+
 test_interrupt_ends_the_run_cleanly() {
     fresh_home
     local status=0
-    ( STUB_KILL=1 run > /dev/null 2>&1 ) || status=$?
+    ( interrupted_run > /dev/null 2>&1 ) || status=$?
     assert_equals 143 "$status"
     assert_config_removed 1
     # the PETL container is named, and the trap removes it; the server container was running, so it is left running
@@ -441,10 +462,10 @@ stops_after_petl_removed() {
 
 test_interrupt_stops_a_server_container_only_if_petl_started_it() {
     fresh_home
-    ( STUB_KILL=1 run > /dev/null 2>&1 ) || true
+    ( interrupted_run > /dev/null 2>&1 ) || true
     assert_equals 0 "$(stops_after_petl_removed)"
     fresh_home
-    ( STUB_INSPECT=false STUB_KILL=1 run > /dev/null 2>&1 ) || true
+    ( STUB_INSPECT=false interrupted_run > /dev/null 2>&1 ) || true
     assert_equals 1 "$(stops_after_petl_removed)"
 }
 

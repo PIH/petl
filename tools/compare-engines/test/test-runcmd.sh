@@ -39,7 +39,7 @@ ID=0123456789abcdef0123456789abcdef
 # A digest run logs "RUNJOB <job> <port>" for each job in the mounted template and prints its digest line;
 # STUB_TIMEOUT_JOB names a job that ends with an error (the test's watchdog marks it as timed out);
 # STUB_NO_FINISH_JOB one whose PETL run doesn't finish; STUB_ERROR_JOB one that fails; STUB_NO_DIGEST_JOB one
-# that prints no digest line. STUB_SIGNAL sends that signal to the run. STUB_REBUILD names a build dir that
+# that prints no digest line. STUB_SIGNAL sends that signal to the run (the shell whose pid is in runpid). STUB_REBUILD names a build dir that
 # is rebuilt (t2 dropped from its template, another image) once the first job has run.
 cat > "$WORK/bin/docker" <<'STUB'
 #!/bin/sh
@@ -71,7 +71,7 @@ for arg in "$@"; do
         *:/home/petl/bin/config/application.yml:ro) port=$(sed -n 's/^ *port: "\(.*\)"/\1/p' "${arg%%:*}") ;;
     esac
 done
-[ -z "${STUB_SIGNAL:-}" ] || kill -"$STUB_SIGNAL" "$PPID"
+[ -z "${STUB_SIGNAL:-}" ] || kill -"$STUB_SIGNAL" "$(cat "$STUB_LOG.runpid")"
 for job in $(sed -n 's/^ *- tableName: "\([^"]*\)" *$/\1/p' "$template"); do
     echo "RUNJOB $job $port $(echo "$*" | sed -n 's/.* \(zl-etl-digest:[^ ]*\) .*/\1/p')" >> "$STUB_LOG.jobs"
     if [ -n "${STUB_REBUILD:-}" ] && [ ! -e "$STUB_LOG.rebuilt" ]; then
@@ -354,7 +354,7 @@ test_hangup_stops_a_server_the_run_started() {
     fresh
     export STUB_STOPPED="m56 m84"
     local status=0
-    ( STUB_SIGNAL=HUP run > /dev/null 2>&1 ) || status=$?
+    ( echo "$BASHPID" > "$STUB_LOG.runpid"; STUB_SIGNAL=HUP run > /dev/null 2>&1 ) || status=$?
     unset STUB_STOPPED
     assert_equals 129 "$status"
     assert_equals "" "$(cat "$STUB_LOG.state" 2>/dev/null)"
