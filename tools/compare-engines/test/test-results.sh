@@ -13,6 +13,17 @@ WORK=$(mktemp -d)
 # digest <label> <status> <rows> <checksum> <columns_checksum> <ms_first> <ms_total> [error]: one result line
 digest() { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@" "${8:-}"; }
 
+test_durations_are_written_in_hours_minutes_and_seconds() {
+    assert_equals "45 s" "$(human_seconds 45)"
+    assert_equals "2m 39s" "$(human_seconds 159)"
+    assert_equals "1h 00m 00s" "$(human_seconds 3600)"
+    assert_equals "9h 02m 20s" "$(human_seconds 32540)"
+    assert_equals "0.1 s" "$(human_ms 130)"
+    assert_equals "2.1 s" "$(human_ms 2070)"
+    assert_equals "12m 44s" "$(human_ms 763993)"
+    assert_equals "" "$(human_ms '')"
+}
+
 test_extract_keeps_only_marker_lines() {
     printf '%s\n' \
         "2026-12-11 10:00:00 INFO  org.pih.petl.Foo - starting up" \

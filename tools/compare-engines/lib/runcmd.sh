@@ -141,9 +141,9 @@ parse_runcmd_args() { # <etl> <args>...
 # how long that statement had run.
 result_summary() { # <result file>
     if [ "$(result_value "$1" status)" = timeout ]; then
-        echo "timeout at statement $(result_value "$1" timeout_statement) after $(result_value "$1" timeout_seconds) s (limit $(result_value "$1" timeout_limit_s) s)"
+        echo "timeout at statement $(result_value "$1" timeout_statement) after $(human_seconds "$(result_value "$1" timeout_seconds)") (limit $(human_seconds "$(result_value "$1" timeout_limit_s)"))"
     else
-        echo "$(result_value "$1" status), $(result_value "$1" ms) ms"
+        echo "$(result_value "$1" status), $(human_ms "$(result_value "$1" ms)")"
     fi
 }
 
@@ -169,7 +169,7 @@ run_command() {
     RUN_LOG="$sited/runs/$RUN_ID.log"
     RUN_INTERRUPT_HOOK=run_stop_server
     install_run_traps
-    say "Run $RUN_ID: $etl $site, refs $RUN_REFS, data $RUN_DATA_ID, statement timeout ${RUN_TIMEOUT_S}s"
+    say "Run $RUN_ID: $etl $site, refs $RUN_REFS, data $RUN_DATA_ID, statement timeout $(human_seconds "$RUN_TIMEOUT_S")"
 
     # 2. The builds. Each is copied as it is now, and the run uses only the copy: a build of the same ref
     # during the run (another site's) must not change the SQL or image of jobs already planned.

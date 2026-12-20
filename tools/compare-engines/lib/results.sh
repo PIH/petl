@@ -171,3 +171,21 @@ show_jobs_log_tail() { # <file>
     echo "Last job lines:" >&2
     tail -n 10 "$1" | sed 's/^/  /' >&2
 }
+
+# Prints a number of seconds for people: "45 s", "2m 39s" or "9h 02m 20s".
+human_seconds() { # <seconds>
+    local s=$1
+    if [ "$s" -lt 60 ]; then echo "$s s"
+    elif [ "$s" -lt 3600 ]; then printf '%dm %02ds\n' $((s / 60)) $((s % 60))
+    else printf '%dh %02dm %02ds\n' $((s / 3600)) $((s % 3600 / 60)) $((s % 60))
+    fi
+}
+
+# Prints milliseconds for people: under a minute as seconds with one decimal ("2.1 s"), else as
+# human_seconds. Prints nothing for an empty value.
+human_ms() { # <ms>
+    [ -n "$1" ] || return 0
+    if [ "$1" -lt 60000 ]; then awk -v ms="$1" 'BEGIN { printf "%.1f s\n", ms / 1000 }'
+    else human_seconds $(( ($1 + 500) / 1000 ))
+    fi
+}

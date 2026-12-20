@@ -294,8 +294,16 @@ test_a_timeout_is_reported_with_its_statement_and_seconds() {
     fresh
     local out
     out=$( (STUB_TIMEOUT_JOB=t2 run --jobs=t2 --statement-timeout=10m) 2>&1) || true
-    assert_contains "$out" "  timeout at statement 2 after 600 s (limit 600 s)"
+    assert_contains "$out" "  timeout at statement 2 after 10m 00s (limit 10m 00s)"
     assert_not_contains "$out" "timeout,  ms"
+}
+
+test_progress_lines_give_durations_in_hours_minutes_and_seconds() {
+    fresh
+    local out
+    out=$( (run --jobs=t1 --statement-timeout=10m) 2>&1)
+    assert_contains "$out" "statement timeout 10m 00s"
+    assert_contains "$out" "  ok, 0.1 s"
 }
 
 test_a_longer_limit_reruns_a_timeout() {
