@@ -137,6 +137,16 @@ parse_runcmd_args() { # <etl> <args>...
 #   [--petl-ref=REF]
 # Exit: 0 every job of every ref has a result on every server; 4 some are still missing; 3 stopped at
 # --stop-at; 2 bad options or servers with different data; 1 a failure; 130 Ctrl-C.
+# Prints one line about a stored result: "<status>, <ms> ms", or for a timeout the statement it ended and
+# how long that statement had run.
+result_summary() { # <result file>
+    if [ "$(result_value "$1" status)" = timeout ]; then
+        echo "timeout at statement $(result_value "$1" timeout_statement) after $(result_value "$1" timeout_seconds) s (limit $(result_value "$1" timeout_limit_s) s)"
+    else
+        echo "$(result_value "$1" status), $(result_value "$1" ms) ms"
+    fi
+}
+
 run_command() {
     local etl=${1:-} site=${2:-}
     [ -n "$etl" ] && [ -n "$site" ] || { echo "usage: compare-engines run <etl> <site> --server=host:port[:container]... --data-id=ID [--refs=r1,r2] ..." >&2; return 2; }
@@ -279,7 +289,7 @@ run_command() {
                 return 3
             fi
             if [ "$rc" -eq 0 ]; then
-                say "  $(result_value "$sited/jobs/$job/$folder/result" status), $(result_value "$sited/jobs/$job/$folder/result" ms) ms"
+                say "  $(result_summary "$sited/jobs/$job/$folder/result")"
             else
                 say "  did not finish"
             fi

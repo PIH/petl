@@ -290,6 +290,14 @@ test_timeout_is_kept_unless_retry_timeouts() {
 t2 3307" "$(ran)"
 }
 
+test_a_timeout_is_reported_with_its_statement_and_seconds() {
+    fresh
+    local out
+    out=$( (STUB_TIMEOUT_JOB=t2 run --jobs=t2 --statement-timeout=10m) 2>&1) || true
+    assert_contains "$out" "  timeout at statement 2 after 600 s (limit 600 s)"
+    assert_not_contains "$out" "timeout,  ms"
+}
+
 test_a_longer_limit_reruns_a_timeout() {
     fresh
     ( STUB_TIMEOUT_JOB=t2 run --jobs=t2 --statement-timeout=10m > /dev/null 2>&1 ) || true
