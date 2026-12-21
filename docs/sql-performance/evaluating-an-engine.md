@@ -20,7 +20,9 @@ SQL text. Its README covers building, digests, diffs and the options. In outline
 5. For a `differs` job, check first whether its SQL can give either answer (rules P1, P2, P3 and P10 in
    [sql-patterns.md](sql-patterns.md)). So far every difference has been that, not the engine.
 
-Start with small sites (minutes each), then the biggest, which shows per-row costs.
+Start with small sites (minutes each), then the biggest, which shows per-row costs. After changing a job's
+SQL, rerun just that job (`--jobs=<job>`) on both servers before starting a long run: a statement that
+fails or never finishes shows up in minutes, not hours into the run.
 
 To compare MySQL versions across several sites, with the copies made for you, follow
 [comparing-mysql-versions.md](comparing-mysql-versions.md).

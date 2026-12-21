@@ -20,7 +20,12 @@ export PATH="$WORK/bin:$PATH"
 cat > "$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >> "$STUB_LOG"
-if [ "$1 $2" = "image inspect" ] && [ -n "${NO_MAVEN_IMAGE:-}" ]; then exit 1; fi
+# image inspect: the PETL image exists only with HAVE_PETL_IMAGE; the Maven build image unless NO_MAVEN_IMAGE
+if [ "$1 $2" = "image inspect" ]; then
+    case "$3" in petl:*) [ -n "${HAVE_PETL_IMAGE:-}" ] || exit 1 ;; esac
+    [ -z "${NO_MAVEN_IMAGE:-}" ] || exit 1
+    exit 0
+fi
 if [ "$1" = build ] && [ -n "${FAIL_ETL_BUILD:-}" ] && [ "$2" = --build-arg ]; then exit 1; fi
 if [ "$1" = build ]; then
     for last in "$@"; do :; done
@@ -193,6 +198,15 @@ test_full_image_has_no_overrides() {
     assert_equals "0" "$(find "$ctx/overrides" -type f | wc -l | tr -d ' ')"
     assert_equals "$IMPORT_JOB" "$(cat "$ctx/jobs/import-to-table-partition.yml")"
     assert_contains "$(cat "$STUB_LOG")" "-t zl-etl-full:uhm3175-"
+}
+
+test_petl_image_not_rebuilt_when_its_tag_exists() {
+    make_checkouts "$IMPORT_JOB"
+    local out
+    out=$(HAVE_PETL_IMAGE=1 build_petl_image)
+    assert_contains "$out" "Using petl:uhm3175-"
+    assert_not_contains "$(cat "$STUB_LOG")" "build.sh package"
+    assert_not_contains "$(cat "$STUB_LOG")" "docker build"
 }
 
 test_maven_build_image_built_only_when_missing() {

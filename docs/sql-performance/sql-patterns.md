@@ -4,11 +4,19 @@ Rules for writing ETL SQL that is fast and gives the same answer on every engine
 running the same PETL jobs on MySQL 5.6 and 8.4 against copies of the same database and comparing the
 results and timings ([engine comparison](engine-comparison-mysql-5.6-vs-8.4.md)).
 
-Two kinds of rule:
+Three kinds of rule:
 
 - **Same answer:** SQL whose result depends on the order the engine happens to read rows in. It can
   give different results on another engine, another version, or after the table statistics change.
 - **Speed:** SQL that one engine runs far more slowly than it needs to.
+- **Runs:** SQL that MySQL refuses with an error, often first written while applying another rule.
+
+When to apply them: follow the same-answer rules everywhere. Apply a speed rule where a job is slow,
+and above all where it is slower on 8.4 than on 5.6. Keep each change as small as the fix allows. Where
+logic is shared, such as how a patient's EMR ID or a user's name is chosen, call the shared function
+or procedure. Don't copy its query into each job: one definition is easier to read and to fix than
+dozens of copies, and that is worth more than the speed gained by copying
+([P6](#p6-group-once-instead-of-looking-up-per-row)).
 
 Two terms used below: a **derived table** is a `SELECT` used in place of a table, in brackets with an
 alias (`join (select …) x`). A **correlated subquery** is a `SELECT` inside another statement that refers
@@ -26,12 +34,13 @@ is a place to look, not proof of a problem.
 | [P3](#p3-dont-pick-a-row-with-an-ordered-derived-table) | Same answer | Don't pick "the first row per group" with `ORDER BY` inside a derived table | by eye |
 | [P4](#p4-no-subquery-in-a-join-condition) | Speed | No subquery in a join condition: find each row's match into an indexed temporary table first | yes |
 | [P5](#p5-join-to-a-grouped-derived-table-instead-of-in-select-max) | Speed | `col IN (SELECT max(…) … GROUP BY …)`: join to a derived table instead | yes |
-| [P6](#p6-group-once-instead-of-looking-up-per-row) | Speed | Group once instead of looking something up for each row | yes |
+| [P6](#p6-group-once-instead-of-looking-up-per-row) | Speed | Group once instead of looking something up for each row; call shared lookup functions once per key, not copied into jobs | yes |
 | [P7](#p7-lookups-in-variables-not-function-calls-in-in-lists-or-joins) | Speed | Put lookups in variables, not function calls in an `IN (…)` list or a join condition | yes |
 | [P8](#p8-declare-lookup-functions-deterministic) | Speed | Declare lookup functions `DETERMINISTIC` | yes |
 | [P9](#p9-index-a-temporary-table-on-the-columns-updates-join-on) | Speed | Index a temporary table on the columns that `UPDATE … JOIN` statements join on | by eye |
 | [P10](#p10-make-an-update-with-a-join-match-one-row) | Same answer | An `UPDATE … JOIN` should match at most one row per target row | by eye |
 | [P11](#p11-number-rows-without-session-variables) | Same answer | Number rows within a group by counting earlier rows, not with `@var := …` in a SELECT | yes |
+| [P12](#p12-read-a-temporary-table-once-per-statement) | Runs | A statement may read a temporary table only once, subqueries included: split it, or copy the table | by eye |
 
 The SQL in the examples is shortened from the real fixes; each rule's evidence line links them.
 
@@ -174,13 +183,24 @@ per patient.
 
 **Measured effect:** on a synthetic test, 56 s → 0.05 s on 5.6 and 43 s → 0.03 s on 8.4, with the same
 results. On real data `hiv_patient` spent over 40 minutes on one such statement on 5.6.
+`hiv_dispensing`'s INH statements ran within the job's 20 minutes on 5.6 while their subqueries called
+`concept_from_mapping()`. Once those calls were moved into variables
+([P7](#p7-lookups-in-variables-not-function-calls-in-in-lists-or-joins)), one ran for over 10 hours
+without finishing. We didn't capture its plan; the processlist showed it in "Creating sort index".
+With P4 applied and the variables kept, the whole job took 1718 s on 5.6 and 925 s on 8.4.
 
 **How to find it:** `grep -rniE '(on|and) [a-z_.]+ *= *(\(select|$)'`. The subquery often starts on the next
 line, hence the `$`; expect many hits, most of them harmless. A subquery that doesn't refer to the outer
 rows (a lookup by uuid) is fine.
 
 **Evidence:** zl-etl
-[909b5b8](https://github.com/PIH/zl-etl/commit/909b5b807fdd7f07083bd0958bd6c15bcc851a9d).
+[909b5b8](https://github.com/PIH/zl-etl/commit/909b5b807fdd7f07083bd0958bd6c15bcc851a9d),
+[6d4c807](https://github.com/PIH/zl-etl/commit/6d4c8072ae0e79fea60e56f82b32dc72fba1a818) (the hang followed
+[2b38918](https://github.com/PIH/zl-etl/commit/2b38918f63138aaca93bd64eddd4ceb2d29e2a13); with
+[P12](#p12-read-a-temporary-table-once-per-statement)'s fix,
+[75e99da](https://github.com/PIH/zl-etl/commit/75e99dad14943d4b5b6c68c6eb9154c56ba35d1c)),
+[52a22ac](https://github.com/PIH/zl-etl/commit/52a22acb506c2556d672d06c1db837e60a46a563) (the same
+shape in `mch_delivery`).
 
 ## P5: Join to a grouped derived table instead of IN (SELECT max)
 
@@ -257,6 +277,29 @@ read that misses the buffer pool goes to disk
 - the whole job: 1083 s / 937 s → 754 s / 469 s from these fixes, with the same result. On 8.4,
   reading through the file cache (`innodb_flush_method=fsync`) then took it to 335 s.
 
+**Shared lookup functions:** for a value that a shared lookup function gives, such as `zlemr()`,
+`patient_identifier()`, `provider()`, `username()`, `person_name_of_user()`, `unknown_patient()` or
+`loc_registered()`, call the function once per distinct key and join to the result. Call it on a
+small indexed table of the job's patients, users or providers, not on every row of a big table. Don't
+copy the function's query into the job instead.
+
+```sql
+create temporary table temp_emrids (patient_id int primary key, emr_id varchar(50));
+insert into temp_emrids (patient_id) select distinct patient_id from temp_encounter;
+update temp_emrids set emr_id = zlemr(patient_id);
+update temp_encounter t inner join temp_emrids i on i.patient_id = t.patient_id set t.emr_id = i.emr_id;
+```
+
+A copied query is faster. Each function call is a separate statement, which MySQL plans and runs on its
+own. On a synthetic test of 50,000 patients:
+- `zlemr()` once per patient took 5.4 s on 5.6 and 2.7 s on 8.4;
+- the copied query took 0.8 s and 0.64 s;
+- `zlemr()` on every row of four encounters per patient took 20.7 s and 10.3 s.
+
+A copy of the selection rule in every job is harder to read and to fix, though. Set-based shared
+procedures, which would keep one definition and most of the speed, are proposed in
+[UHM-9715](https://pihemr.atlassian.net/browse/UHM-9715).
+
 **How to find it:** `grep -rniE 'set [a-z_.]+ *= *\(select'` (an `UPDATE` with a subquery per row; fine
 when it reads a small indexed table). Also
 look for lookup functions such as `OBS_VALUE_NUMERIC(t.encounter_id, …)` called in an `UPDATE`'s `SET`.
@@ -269,8 +312,7 @@ look for lookup functions such as `OBS_VALUE_NUMERIC(t.encounter_id, …)` calle
 
 **Rule:** Set each looked-up id (concept, encounter type, program, ...) in a variable before the statement
 that uses it, and use the variable in the statement. Don't call the lookup function inside an `IN (…)`
-list, a join condition, or any other part of a statement that is evaluated for each row. This holds
-for a single `col = f()` too, and for SQL written to follow another rule: a rewrite for
+list or a join condition. This holds for a single `col = f()` too, and for SQL written to follow another rule: a rewrite for
 [P10](#p10-make-an-update-with-a-join-match-one-row) that joins to a grouped table on `concept_id = f()`
 is slow on 8.4.
 
@@ -313,11 +355,19 @@ Variables are plain values, so both engines can use the index on them.
   call in the join condition took 59 s on 5.6 and 999 s on 8.4 at one site, most of the job's
   440 s → 1291 s. With the concepts in variables the job took 445 s on 5.6 and 298 s on 8.4, with the
   same rows and checksum as before.
+- A subquery in a join condition ([P4](#p4-no-subquery-in-a-join-condition)) can go the other way.
+  Moving the lookups in `hiv_dispensing`'s INH statement into variables turned it from part of a
+  20-minute job into one that hadn't finished after 10 hours on 5.6. A subquery in a join condition
+  has no good plan to count on, so a small change can tip it into a bad one. The fix is P4, keeping
+  the variables. When applying P7
+  inside such a subquery, apply P4 in the same change.
 
 **How to find it:**
 - `IN` lists: `grep -rniE '\bin *\( *[a-z_]+\('` (matches `IN (f(…), …)`).
 - Any other call: `grep -rniE "= *[a-z_]+\( *['\"]" | grep -viE ':[0-9]+: *set @'` (matches `= f('…')`
-  outside a `set @var = …` line). Most hits are lookups to move into a variable.
+  outside a `set @var = …` line). Hits in an `IN` list or a join condition are lookups to move into a
+  variable. A call with constant arguments elsewhere, such as in a `WHERE` clause, is worth moving too,
+  but only when the job is slow.
 
 **Evidence:** zl-etl
 [9866de9](https://github.com/PIH/zl-etl/commit/9866de9b6decd8b5c151549fe5b66266a8b87db4),
@@ -452,3 +502,46 @@ when you change them, or when a comparison shows a difference.
 **Evidence:** zl-etl
 [ad6643e](https://github.com/PIH/zl-etl/commit/ad6643e622f7aeeca61a5651eb799ed3b521a004),
 [2451ce6](https://github.com/PIH/zl-etl/commit/2451ce6948bbe272a93964686a29ec2003b9dcaf).
+
+## P12: Read a temporary table once per statement
+
+**Rule:** A statement may name a temporary table only once, counting its subqueries. When it needs two
+reads, split it into two statements, or read a copy of the table
+(`create temporary table temp_x2 select * from temp_x`).
+
+```sql
+-- Before: temp_obs2 is read in two subqueries of one statement
+create temporary table temp_inh_obs (encounter_id int, inh_1_obs_id int, inh_2_obs_id int, index (encounter_id))
+select t.encounter_id,
+       (select obs_id from temp_obs2 o2 where o2.encounter_id = t.encounter_id and ...
+        order by o2.obs_datetime, o2.obs_id limit 1 offset 0) as inh_1_obs_id,
+       (select obs_id from temp_obs2 o2 where o2.encounter_id = t.encounter_id and ...
+        order by o2.obs_datetime, o2.obs_id limit 1 offset 1) as inh_2_obs_id
+from temp_dispensing t;
+
+-- After: one read per statement
+create temporary table temp_inh_obs (encounter_id int, inh_1_obs_id int, inh_2_obs_id int, index (encounter_id))
+select t.encounter_id,
+       (select obs_id from temp_obs2 o2 where o2.encounter_id = t.encounter_id and ...
+        order by o2.obs_datetime, o2.obs_id limit 1 offset 0) as inh_1_obs_id,
+       null as inh_2_obs_id
+from temp_dispensing t;
+update temp_inh_obs i set i.inh_2_obs_id =
+       (select obs_id from temp_obs2 o2 where o2.encounter_id = i.encounter_id and ...
+        order by o2.obs_datetime, o2.obs_id limit 1 offset 1);
+```
+
+**Why:** MySQL can't open a `TEMPORARY` table twice in one statement, on 5.6 or 8.4. It stops with
+error 1137, "Can't reopen table". This includes a self-join and an `UPDATE` whose subquery reads the
+table being updated. Rules that move work into temporary tables (P4, P6, P9, P10, P11) make it easy to
+write.
+
+**Measured effect:** the job fails on both engines at the statement, so nothing after it runs.
+
+**How to find it:** by eye: in each statement that names a `temp_` table, check that no table name
+appears twice. Before a long run, run the changed job alone on a copy (`compare-engines compare … --jobs=<job>`);
+the error shows in minutes.
+
+**Evidence:** zl-etl
+[75e99da](https://github.com/PIH/zl-etl/commit/75e99dad14943d4b5b6c68c6eb9154c56ba35d1c), fixing
+[6d4c807](https://github.com/PIH/zl-etl/commit/6d4c8072ae0e79fea60e56f82b32dc72fba1a818).
