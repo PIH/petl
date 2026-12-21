@@ -72,9 +72,11 @@ make_build() { # <etl> <etl ref> <petl ref>
     mkdir -p "$dir"
     rm -rf "$dir/jobs"
     cp -R "$home/src/$etl/jobs" "$dir/jobs" || return 1
-    printf 'ETL_REF=%s\nETL_COMMIT=%s\nPETL_REF=%s\nPETL_COMMIT=%s\nPETL_BASE_IMAGE=%s\nFULL_IMAGE=%s\nDIGEST_IMAGE=%s\n' \
+    local format
+    format=$(digest_format_of "$home/src/petl") || return 1
+    printf 'ETL_REF=%s\nETL_COMMIT=%s\nPETL_REF=%s\nPETL_COMMIT=%s\nPETL_BASE_IMAGE=%s\nFULL_IMAGE=%s\nDIGEST_IMAGE=%s\nDIGEST_FORMAT=%s\n' \
         "$etl_ref" "$(git -C "$home/src/$etl" rev-parse HEAD)" "$petl_ref" "$(git -C "$home/src/petl" rev-parse HEAD)" \
-        "$PETL_BASE_IMAGE" "$FULL_IMAGE" "$DIGEST_IMAGE" > "$file.tmp" || return 1
+        "$PETL_BASE_IMAGE" "$FULL_IMAGE" "$DIGEST_IMAGE" "$format" > "$file.tmp" || return 1
     mv "$file.tmp" "$file"
     echo "Built $etl $etl_ref (commit $(build_value "$file" ETL_COMMIT)) on PETL $petl_ref: $FULL_IMAGE $DIGEST_IMAGE"
 }
@@ -164,6 +166,11 @@ stop_petl_run() {
     if [ -n "${PETL_CONTAINER:-}" ]; then
         docker rm -f "$PETL_CONTAINER" > /dev/null 2>&1 || true
     fi
+    # with its container gone, the pipe reading PETL's output ends; wait for it before its files are removed
+    if [ -n "${PETL_PIPE_PID:-}" ]; then
+        wait "$PETL_PIPE_PID" 2> /dev/null || true
+        PETL_PIPE_PID=
+    fi
     if [ -n "${STEP_ENDPOINT_CONTAINER:-}" ]; then
         docker stop "$STEP_ENDPOINT_CONTAINER" > /dev/null 2>&1 || true
     fi
@@ -171,11 +178,32 @@ stop_petl_run() {
     STEP_ENDPOINT_CONTAINER=
 }
 
+# The pid of the background pipe that runs PETL and reads its output. Bash runs a trap only once the
+# foreground command has ended, and PETL can take minutes to end a statement, so the pipe runs in the
+# background and the step waits for it: a trapped Ctrl-C or TERM ends the wait at once, and the trap
+# removes the PETL container.
+PETL_PIPE_PID=
+
+# Waits for the PETL pipe started in the background, and returns its status.
+wait_petl_pipe() { # <pid>
+    local rc=0
+    PETL_PIPE_PID=$1
+    wait "$1" || rc=$?
+    PETL_PIPE_PID=
+    return "$rc"
+}
+
 # Removes what a run leaves behind if it stops: the datasource config (it holds the password), the
 # unfinished step's temporary files (DS_TSV_TMP and its siblings: jobs log, statements, finished marker),
-# and the throwaway SQL Server container of a full run (FULL_SQLSERVER, empty otherwise).
+# the throwaway SQL Server container of a full run (FULL_SQLSERVER, empty otherwise), and a job run's
+# watchdog and working directory (JOB_TMP), and run's copy of its builds (RUN_SNAPSHOT).
 cleanup_run() {
+    ! declare -F stop_watchdog > /dev/null || stop_watchdog
     stop_petl_run
+    [ -z "${JOB_TMP:-}" ] || rm -rf "$JOB_TMP"
+    JOB_TMP=
+    [ -z "${RUN_SNAPSHOT:-}" ] || rm -rf "$RUN_SNAPSHOT"
+    RUN_SNAPSHOT=
     rm -f "${DS_CONFIG:-}" "${DS_TSV_TMP:-}" "${DS_STEP_TMP[@]+"${DS_STEP_TMP[@]}"}"
     DS_CONFIG=
     DS_TSV_TMP=
@@ -257,7 +285,7 @@ check_jobs_in_template() { # <build file> <jobs>
     template=$(site_load_template "$1")
     [ -f "$template" ] || { echo "No load template $template in the build" >&2; return 1; }
     for job in ${2//,/ }; do
-        tr -d '\r' < "$template" | grep -q "^ *- tableName: \"$job\"\$" || missing+=("$job")
+        tr -d '\r' < "$template" | grep -q "^ *- tableName: \"$job\"[[:space:]]*\$" || missing+=("$job")
     done
     [ ${#missing[@]} -eq 0 ] || { echo "Not a job in $LOAD_TEMPLATE: ${missing[*]}" >&2; return 1; }
 }
@@ -330,10 +358,12 @@ run_digest_step() { # <step> <digest image> <host> <port> <user> <password> <con
     set_petl_timeout
     begin_petl_run "$step" "$container"
     started_on=$(petl_date)
-    "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host -e "TZ=$(petl_timezone)" "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
+    # in the background, so that a trapped Ctrl-C or TERM is acted on at once (see PETL_PIPE_PID)
+    { "${PETL_TIMEOUT[@]}" docker run --rm --init --name "$PETL_CONTAINER" --network host -e "TZ=$(petl_timezone)" "${socket[@]}" -v "$DS_CONFIG:/home/petl/bin/config/application.yml:ro" \
         "${jobs_only[@]}" "$image" "$job" 2>&1 \
         | scan_petl_output "$finished" "$log.tmp" \
-        | extract_results "$statements.tmp" > "$tsv.tmp" || rc=$?
+        | extract_results "$statements.tmp" > "$tsv.tmp"; } &
+    wait_petl_pipe $! || rc=$?
     rm -f "$DS_CONFIG"
     DS_CONFIG=
     # a step cut off by the deadline leaves its containers running (timeout only signals docker); stop them
@@ -550,6 +580,8 @@ install_run_traps() {
     trap cleanup_run EXIT
     trap '${RUN_INTERRUPT_HOOK:-:}; cleanup_run; exit 130' INT
     trap '${RUN_INTERRUPT_HOOK:-:}; cleanup_run; exit 143' TERM
+    # closing the terminal (or tmux window) the run is in
+    trap '${RUN_INTERRUPT_HOOK:-:}; cleanup_run; exit 129' HUP
 }
 
 # True when a label is safe as a directory name.
@@ -779,7 +811,12 @@ run_diff() { # <label a> <label b> <allow different data: yes|no>
 }
 
 # diff <etl> <site> <label a> <label b> [--allow-different-data]
+# diff <etl> <site> --a=ref=<ref>,server=<server> --b=... --data-id=ID: from stored results (store_diff)
 diff_command() {
+    if [[ "${3:-}" == --a=* ]]; then
+        store_diff "$@"
+        return
+    fi
     local etl=${1:-} site=${2:-} a=${3:-} b=${4:-} allow=no arg
     [ -n "$etl" ] && [ -n "$site" ] && [ -n "$a" ] && [ -n "$b" ] || { echo "usage: compare-engines diff <etl> <site> <label a> <label b> [--allow-different-data]" >&2; return 2; }
     shift 4

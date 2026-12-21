@@ -59,11 +59,12 @@ build_petl_image() {
 }
 
 # Writes one compare-<site>.yml per site of the ETL into a directory: an iterating job with the one
-# site and partition, running the site's load template.
+# site and partition, running the site's load template. In a subshell: load_site would otherwise leave
+# the last site's settings in place of those of the site being run.
 write_compare_jobs() { # <etl> <directory>
     local etl=$1 out=$2 site
     mkdir -p "$out"
-    for site in $(list_sites "$etl"); do
+    (for site in $(list_sites "$etl"); do
         load_site "$etl" "$site"
         cat > "$out/compare-$site.yml" <<YML
 type: "iterating-job"
@@ -75,7 +76,7 @@ configuration:
   jobTemplate:
     path: "$LOAD_TEMPLATE"
 YML
-    done
+    done)
 }
 
 # Builds one image from a context directory, tagged <name>:uhm3175-<hex of the context and the PETL
